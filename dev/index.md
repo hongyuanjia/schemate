@@ -13,9 +13,19 @@ data. It can infer schemas from example objects, edit schema documents,
 save them as JSON, read them back, and validate new inputs against the
 schema.
 
+During validation, each `check` node is translated to the corresponding
+`checkmate::check_*()` call. For example,
+`"check": { "kind": "int", "lower": 1 }` validates a value with
+`checkmate::check_int(x, lower = 1)` at the matched input path.
+
 The package is meant for package authors and pipeline authors who want a
 compact R-native schema format without adopting the full JSON Schema
-vocabulary. A typical workflow is:
+vocabulary. It is a good fit for structural contracts around R objects,
+nested lists, JSON-like payloads, or package-facing inputs. If you need
+standards-compliant JSON document validation or tabular data-quality
+reporting, use a tool built for that domain.
+
+A typical workflow is:
 
 1.  infer a conservative schema with
     [`schema_infer()`](https://hongyuanjia.github.io/schemate/dev/reference/schema_infer.md);
@@ -48,12 +58,46 @@ pak::pak("hongyuanjia/schemate")
 ## Quick Start
 
 The public API uses a single `schema_` prefix and works well in
-pipelines. Start from an example object, infer a conservative schema,
-then compact it into something easier to edit and review.
+pipelines. Start from an example object and infer a conservative schema.
+Schema objects print as the compact JSON-style DSL that can be reviewed
+or stored.
 
 ``` r
 
 library(schemate)
+
+person <- list(id = 1L, name = "Ada")
+person_schema <- schema_infer(person, keys = "named")
+person_schema
+```
+
+``` R
+## {
+##   "check": {
+##     "kind": "list"
+##   },
+##   "keys": {
+##     "type": "named"
+##   },
+##   "fields": {
+##     "id": {
+##       "check": {
+##         "kind": "int"
+##       }
+##     },
+##     "name": {
+##       "check": {
+##         "kind": "string"
+##       }
+##     }
+##   }
+## }
+```
+
+For larger payloads, compact the inferred schema into something easier
+to edit and review.
+
+``` r
 
 payload <- list(
     items = list(
@@ -66,56 +110,6 @@ schema <- payload |>
     schema_infer(keys = "named", arrays = "rest") |>
     schema_compact() |>
     schema_set_desc("$items", "Repository-like result items")
-
-schema
-```
-
-``` R
-## {
-##   "check": {
-##     "kind": "list"
-##   },
-##   "keys": {
-##     "type": "named"
-##   },
-##   "fields": {
-##     "items": {
-##       "description": "Repository-like result items",
-##       "check": {
-##         "kind": "list"
-##       },
-##       "keys": {
-##         "type": "unnamed"
-##       },
-##       "rest": {
-##         "check": {
-##           "kind": "list"
-##         },
-##         "keys": {
-##           "type": "named"
-##         },
-##         "fields": {
-##           "id": {
-##             "check": {
-##               "kind": "int"
-##             }
-##           }
-##         },
-##         "groups": [
-##           {
-##             "names": ["name", "label", "slug"],
-##             "check": {
-##               "kind": "string"
-##             }
-##           }
-##         ]
-##       }
-##     }
-##   }
-## }
-```
-
-``` r
 
 schema |>
     schema_validate(payload, mode = "test")
@@ -188,58 +182,46 @@ path <- tempfile(fileext = ".json")
 schema_write(schema, path)
 
 restored <- schema_read(path)
-restored
+
+restored |>
+    schema_validate(payload, mode = "test")
 ```
 
 ``` R
-## {
-##   "check": {
-##     "kind": "list"
-##   },
-##   "keys": {
-##     "type": "named"
-##   },
-##   "fields": {
-##     "items": {
-##       "description": "Repository-like result items",
-##       "check": {
-##         "kind": "list"
-##       },
-##       "keys": {
-##         "type": "unnamed"
-##       },
-##       "rest": {
-##         "check": {
-##           "kind": "list"
-##         },
-##         "keys": {
-##           "type": "named"
-##         },
-##         "fields": {
-##           "id": {
-##             "check": {
-##               "kind": "int"
-##             }
-##           }
-##         },
-##         "groups": [
-##           {
-##             "names": ["name", "label", "slug"],
-##             "check": {
-##               "kind": "string"
-##             }
-##           }
-##         ]
-##       }
-##     }
-##   }
-## }
+## [1] TRUE
+```
+
+You can also write the compact JSON DSL directly when a schema is easier
+to review as data:
+
+``` r
+
+json_schema <- schema_read('{
+  "check": { "kind": "list" },
+  "keys": { "type": "named" },
+  "fields": {
+    "id": { "check": { "kind": "int", "lower": 1 } }
+  },
+  "rest": { "check": { "kind": "string" } }
+}')
+
+good <- list(id = 1L, label = "alpha")
+bad <- list(id = 1L, label = 2L)
+
+schema_validate(json_schema, good, mode = "test", name = "payload")
+```
+
+``` R
+## [1] TRUE
 ```
 
 ``` r
 
-restored |>
-    schema_validate(payload)
+schema_validate(json_schema, bad, mode = "check", name = "payload")
+```
+
+``` R
+## [1] "payload$label: Must be of type 'string', not 'integer'"
 ```
 
 Example schema files are installed under `inst/extdata`:
@@ -274,6 +256,17 @@ runtime.
 
 usethis::use_standalone("hongyuanjia/schemate", "schema", ref = "standalone")
 ```
+
+The imported file contains the core schema lifecycle: inference, edit
+helpers, JSON IO, flattening, and validation. The target package still
+needs to declare the standalone imports: `checkmate` and `S7` for core
+schema work, and `jsonlite` in `Suggests` or `Imports` if it calls
+[`schema_read()`](https://hongyuanjia.github.io/schemate/dev/reference/schema-json.md)
+or
+[`schema_write()`](https://hongyuanjia.github.io/schemate/dev/reference/schema-json.md).
+See the [Standalone Use
+article](https://hongyuanjia.github.io/schemate/articles/standalone.html)
+for details.
 
 ## Relation to Other Tools
 
