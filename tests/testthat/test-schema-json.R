@@ -129,6 +129,19 @@ test_that("schema_read() auto-detects schemate vs JSON Schema and errors on mixe
       "$ref": "#/$defs/a"
     }'
     expect_error(schema_read(shared_mixed_defs, format = "auto"))
+
+    # Single-read verification: non-rewindable textConnection succeeds for both formats
+    con_schemate <- textConnection('{"check": {"kind": "string", "min.chars": 1}}')
+    on.exit(close(con_schemate), add = TRUE)
+    doc_con_schemate <- schema_read(con_schemate, format = "auto")
+    expect_true(schema_validate(doc_con_schemate, "ok", mode = "test"))
+    expect_false(schema_validate(doc_con_schemate, "", mode = "test"))
+
+    con_js <- textConnection('{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "integer", "minimum": 1}')
+    on.exit(close(con_js), add = TRUE)
+    doc_con_js <- schema_read(con_js, format = "auto")
+    expect_true(schema_validate(doc_con_js, 2L, mode = "test"))
+    expect_false(schema_validate(doc_con_js, 0L, mode = "test"))
 })
 
 test_that("schema_read(format = 'json_schema') preserves mixed-type enum without coercion", {

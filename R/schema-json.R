@@ -10,6 +10,25 @@ schema_json__read_json <- function(txt, simplifyVector = TRUE) {
     )
 }
 
+schema_json__read_source <- function(txt) {
+    if (inherits(txt, "connection")) {
+        return(paste(readLines(txt, warn = FALSE), collapse = "\n"))
+    }
+    if (checkmate::test_string(txt) && !jsonlite::validate(txt)) {
+        if (grepl("^https?://", txt, useBytes = TRUE)) {
+            con <- url(txt, open = "r", encoding = "UTF-8")
+            on.exit(close(con), add = TRUE)
+            return(paste(readLines(con, warn = FALSE), collapse = "\n"))
+        }
+        if (file.exists(txt)) {
+            con <- file(txt, open = "r", encoding = "UTF-8")
+            on.exit(close(con), add = TRUE)
+            return(paste(readLines(con, warn = FALSE), collapse = "\n"))
+        }
+    }
+    txt
+}
+
 #' Read and write schema JSON
 #'
 #' `schema_read()` reads schemate DSL JSON or JSON Schema (Draft 2020-12) into
@@ -104,8 +123,10 @@ schema_read <- function(txt, format = c("auto", "schemate", "json_schema"), ...)
     }
 
     raw <- NULL
+    source_txt <- txt
     if (identical(format, "auto")) {
-        raw <- schema_json__read_json(txt, simplifyVector = FALSE)
+        source_txt <- schema_json__read_source(txt)
+        raw <- schema_json__read_json(source_txt, simplifyVector = FALSE)
         format <- schema_json_schema__detect_format(raw)
     }
 
@@ -116,12 +137,12 @@ schema_read <- function(txt, format = c("auto", "schemate", "json_schema"), ...)
                 call. = FALSE
             )
         }
-        json <- schema_json__read_json(txt, simplifyVector = TRUE)
+        json <- schema_json__read_json(source_txt, simplifyVector = TRUE)
         return(schema_doc(json, path))
     }
 
     if (is.null(raw)) {
-        raw <- schema_json__read_json(txt, simplifyVector = FALSE)
+        raw <- schema_json__read_json(source_txt, simplifyVector = FALSE)
     }
 
     if (!is.list(raw) || is.null(names(raw))) {

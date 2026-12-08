@@ -692,6 +692,58 @@ test_that("to_json_schema() and from_json_schema() round-trip losslessly with ex
             check = list(kind = "list"),
             keys = list(type = "unnamed"),
             rest = list(check = list(kind = "string"))
+        )),
+        posixct_with_bounds = schema_doc(list(
+            check = list(kind = "list"),
+            fields = list(
+                utc_ts = list(check = list(
+                    kind = "posixct",
+                    any.missing = FALSE,
+                    lower = as.POSIXct("2025-01-01 00:00:00.123456", tz = "UTC"),
+                    upper = as.POSIXct("2025-12-31 23:59:59.987654", tz = "UTC")
+                )),
+                tz_ts = list(check = list(
+                    kind = "posixct",
+                    any.missing = FALSE,
+                    lower = as.POSIXct("2025-06-01 12:30:45.25", tz = "America/New_York")
+                )),
+                local_ts = list(check = list(
+                    kind = "posixct",
+                    lower = as.POSIXct("2025-01-01 00:00:00", tz = "")
+                )),
+                date_bounds = list(check = list(
+                    kind = "date",
+                    any.missing = FALSE,
+                    lower = as.Date("2025-01-01"),
+                    upper = as.Date("2025-12-31")
+                ))
+            )
+        )),
+        subset_non_string = schema_doc(list(
+            check = list(kind = "list"),
+            fields = list(
+                int_sub = list(check = list(kind = "subset", choices = c(1L, 2L, 3L))),
+                num_sub = list(check = list(kind = "subset", choices = c(1.5, 2.5))),
+                lgl_sub = list(check = list(kind = "subset", choices = c(TRUE, FALSE)))
+            )
+        )),
+        named_list_null_ok = schema_doc(list(
+            check = list(kind = "list", null.ok = TRUE),
+            keys = list(type = "named"),
+            fields = list(
+                id = list(check = list(kind = "int"))
+            )
+        )),
+        edge_choices = schema_doc(list(
+            check = list(kind = "list"),
+            fields = list(
+                empty_choice = list(check = list(kind = "choice", choices = character())),
+                na_choice = list(check = list(kind = "choice", choices = c("a", NA_character_))),
+                inf_choice = list(check = list(kind = "choice", choices = c(1, Inf, -Inf))),
+                nan_choice = list(check = list(kind = "choice", choices = c(1, NaN))),
+                na_nullable_choice = list(check = list(kind = "choice", choices = c("a", NA_character_), null.ok = TRUE)),
+                empty_subset = list(check = list(kind = "subset", choices = character()))
+            )
         ))
     )
 
@@ -777,6 +829,50 @@ test_that("extensions = FALSE enforces strict pure export and ignores x-schemate
             check = list(kind = "list"),
             keys = list(type = "unnamed"),
             rest = list(check = list(kind = "string"))
+        )),
+        subset_int = schema_doc(list(
+            check = list(kind = "subset", choices = c(1L, 2L, 3L))
+        )),
+        subset_num = schema_doc(list(
+            check = list(kind = "subset", choices = c(1.5, 2.5))
+        )),
+        subset_lgl = schema_doc(list(
+            check = list(kind = "subset", choices = c(TRUE, FALSE))
+        )),
+        fields_no_keys = schema_doc(list(
+            check = list(kind = "list"),
+            fields = list(a = list(check = list(kind = "string")))
+        )),
+        patterns_no_keys = schema_doc(list(
+            check = list(kind = "list"),
+            patterns = list("^x_" = list(check = list(kind = "string")))
+        )),
+        rest_no_keys = schema_doc(list(
+            check = list(kind = "list"),
+            rest = list(check = list(kind = "string"))
+        )),
+        named_list_null_ok = schema_doc(list(
+            check = list(kind = "list", null.ok = TRUE),
+            keys = list(type = "named"),
+            fields = list(a = list(check = list(kind = "string")))
+        )),
+        choice_empty = schema_doc(list(
+            check = list(kind = "choice", choices = character())
+        )),
+        choice_na = schema_doc(list(
+            check = list(kind = "choice", choices = c("a", NA_character_))
+        )),
+        choice_inf = schema_doc(list(
+            check = list(kind = "choice", choices = c(1, Inf))
+        )),
+        choice_nan = schema_doc(list(
+            check = list(kind = "choice", choices = c(1, NaN))
+        )),
+        choice_na_nullable = schema_doc(list(
+            check = list(kind = "choice", choices = c("a", NA_character_), null.ok = TRUE)
+        )),
+        subset_empty = schema_doc(list(
+            check = list(kind = "subset", choices = character())
         ))
     )
 
@@ -821,6 +917,25 @@ test_that("extensions = FALSE enforces strict pure export and ignores x-schemate
     expect_false(has_x_schemate(unnamed_scalar_rest_json_js))
     expect_equal(unnamed_scalar_rest_json_js$type, "array")
     expect_equal(unnamed_scalar_rest_json_js$items$type, "string")
+
+    unnamed_null_ok_doc <- schema_doc(list(
+        check = list(kind = "list", null.ok = TRUE),
+        keys = list(type = "unnamed"),
+        rest = list(
+            check = list(kind = "list"),
+            keys = list(type = "named"),
+            fields = list(id = list(check = list(kind = "int")))
+        )
+    ))
+    unnamed_null_ok_js <- to_json_schema(unnamed_null_ok_doc, extensions = FALSE)
+    expect_false(has_x_schemate(unnamed_null_ok_js))
+
+    # Empty / NA / non-finite choices never emit invalid Draft 2020-12 enum under extensions = TRUE
+    for (nm in c("choice_empty", "choice_na", "choice_inf", "choice_nan", "choice_na_nullable", "subset_empty")) {
+        js <- to_json_schema(strict_fail_cases[[nm]], extensions = TRUE)
+        expect_null(js$enum, info = sprintf("Expected no invalid `enum` for: %s", nm))
+        expect_true(has_x_schemate(js), info = sprintf("Expected x-schemate for: %s", nm))
+    }
 
     # Imported unbounded JSON number/numeric rejects Inf and -Inf
     unbounded_json_num <- from_json_schema(list(type = "number"))
@@ -1143,4 +1258,60 @@ test_that("whole-number bounds outside 32-bit integer range do not overflow", {
     )))
     expect_true(schema_validate(large_num_arr, c(-5e9, 0, 5e9), mode = "test"))
     expect_false(schema_validate(large_num_arr, c(5e9 + 1), mode = "test"))
+})
+
+test_that("POSIXct bounds preserve exact sub-second timestamps and tzone across schema_write/schema_read", {
+    skip_if_not_installed("jsonlite")
+
+    t_low_utc <- as.POSIXct("2025-01-01 00:00:00.123456", tz = "UTC")
+    t_high_utc <- as.POSIXct("2025-12-31 23:59:59.987654", tz = "UTC")
+    t_low_ny <- as.POSIXct("2025-06-01 12:30:45.25", tz = "America/New_York")
+    doc <- schema_doc(list(
+        check = list(kind = "list"),
+        keys = list(type = "named"),
+        fields = list(
+            utc = list(check = list(kind = "posixct", any.missing = FALSE, lower = t_low_utc, upper = t_high_utc)),
+            ny = list(check = list(kind = "posixct", any.missing = FALSE, lower = t_low_ny))
+        )
+    ))
+
+    tmp <- tempfile(fileext = ".json")
+    on.exit(unlink(tmp), add = TRUE)
+    schema_write(doc, tmp, format = "json_schema")
+    rt <- schema_read(tmp)
+
+    expect_equal(as.list(rt), as.list(doc))
+    utc_args <- rt@root@exact[[1L]]@target@value@args
+    ny_args <- rt@root@exact[[2L]]@target@value@args
+    expect_identical(as.numeric(utc_args$lower), as.numeric(t_low_utc))
+    expect_identical(as.numeric(utc_args$upper), as.numeric(t_high_utc))
+    expect_identical(attr(utc_args$lower, "tzone"), "UTC")
+    expect_identical(attr(utc_args$upper, "tzone"), "UTC")
+    expect_identical(as.numeric(ny_args$lower), as.numeric(t_low_ny))
+    expect_identical(attr(ny_args$lower, "tzone"), "America/New_York")
+
+    expect_true(schema_validate(
+        rt,
+        list(
+            utc = as.POSIXct("2025-06-15 12:00:00", tz = "UTC"),
+            ny = as.POSIXct("2025-07-01 00:00:00", tz = "America/New_York")
+        ),
+        mode = "test"
+    ))
+    expect_false(schema_validate(
+        rt,
+        list(
+            utc = as.POSIXct("2024-12-31 23:59:59", tz = "UTC"),
+            ny = as.POSIXct("2025-07-01 00:00:00", tz = "America/New_York")
+        ),
+        mode = "test"
+    ))
+    expect_false(schema_validate(
+        rt,
+        list(
+            utc = as.POSIXct("2025-06-15 12:00:00", tz = "America/New_York"),
+            ny = as.POSIXct("2025-07-01 00:00:00", tz = "America/New_York")
+        ),
+        mode = "test"
+    ))
 })

@@ -1,5 +1,13 @@
 # schemate (development version)
 
+## New
+
+- Add bidirectional JSON Schema (Draft 2020-12) import and export via
+  `from_json_schema()` and `to_json_schema()`.
+- Extend `schema_read()` and `schema_write()` with `format` support
+  (`"auto"` / `"schemate"` / `"json_schema"`) for reading and writing both
+  schemate DSL JSON and JSON Schema (Draft 2020-12).
+
 ## Improvements
 
 1. Improve validation diagnostics for `all`, `any`, `one`, and `not`
