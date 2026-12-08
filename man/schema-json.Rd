@@ -5,12 +5,22 @@
 \alias{schema_read}
 \title{Read and write schema JSON}
 \usage{
-schema_write(x, path, overwrite = FALSE, pretty = TRUE, auto_unbox = TRUE)
+schema_write(
+  x,
+  path,
+  overwrite = FALSE,
+  pretty = TRUE,
+  auto_unbox = TRUE,
+  format = c("schemate", "json_schema"),
+  ...
+)
 
-schema_read(txt)
+schema_read(txt, format = c("auto", "schemate", "json_schema"), ...)
 }
 \arguments{
-\item{x}{A schema object accepted by \code{as.list()}, usually a \code{SchemaDoc}.}
+\item{x}{A schema object. For \code{format = "schemate"}, any object accepted by
+\code{as.list()}, usually a \code{SchemaDoc}. For \code{format = "json_schema"}, a
+\code{SchemaDoc}, \code{SchemaFlat}, or \code{SchemaNode}.}
 
 \item{path}{Output file path.}
 
@@ -20,6 +30,15 @@ schema_read(txt)
 
 \item{auto_unbox}{Passed to \code{jsonlite::write_json()}.}
 
+\item{format}{Schema JSON format. For \code{schema_read()}, \code{"auto"} (default)
+detects whether the input is \code{"json_schema"} or \code{"schemate"} from its
+top-level keywords, erroring if both keyword sets are mixed. For
+\code{schema_write()}, defaults to \code{"schemate"}; set \code{"json_schema"} to export
+Draft 2020-12 JSON Schema via \code{\link[=to_json_schema]{to_json_schema()}}.}
+
+\item{...}{Additional arguments passed to \code{\link[=from_json_schema]{from_json_schema()}} (when reading
+JSON Schema) or \code{\link[=to_json_schema]{to_json_schema()}} (when writing JSON Schema).}
+
 \item{txt}{JSON text, local file path, or URL accepted by
 \code{jsonlite::fromJSON()}.}
 }
@@ -28,9 +47,10 @@ schema_read(txt)
 returns \code{path}.
 }
 \description{
-\code{schema_read()} reads schema JSON into a \code{SchemaDoc}. \code{schema_write()}
-serializes schema objects to schema JSON. Both functions require the
-suggested package \code{jsonlite}.
+\code{schema_read()} reads schemate DSL JSON or JSON Schema (Draft 2020-12) into
+a \code{SchemaDoc}. \code{schema_write()} serializes schema objects to schemate DSL
+JSON or JSON Schema (Draft 2020-12). Both functions require the suggested
+package \code{jsonlite}.
 }
 \examples{
 \dontshow{if (requireNamespace("jsonlite", quietly = TRUE)) withAutoprint(\{ # examplesIf}
@@ -39,7 +59,10 @@ schema
 
 path <- tempfile(fileext = ".json")
 schema_write(schema, path)
-
 schema_read(path)
+
+js_path <- tempfile(fileext = ".json")
+schema_write(schema, js_path, format = "json_schema")
+schema_read(js_path)
 \dontshow{\}) # examplesIf}
 }

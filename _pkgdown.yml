@@ -20,6 +20,8 @@ reference:
       - schema_doc
       - schema_read
       - schema_write
+      - from_json_schema
+      - to_json_schema
 
   - title: Validate
     desc: >

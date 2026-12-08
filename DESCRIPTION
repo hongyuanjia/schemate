@@ -39,6 +39,7 @@ Collate:
     'schema-edit.R'
     'schema-flat.R'
     'schema-infer.R'
+    'schema-json-schema.R'
     'schema-json.R'
     'schema-query.R'
     'schema-validate.R'

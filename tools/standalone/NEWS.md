@@ -1,5 +1,11 @@
 # Standalone Changelog
 
+## 2026-12-08
+- Add bidirectional JSON Schema (Draft 2020-12) import and export via
+  `from_json_schema()` and `to_json_schema()`.
+- Extend `schema_read()` and `schema_write()` with `format` support for
+  schemate DSL JSON and JSON Schema (Draft 2020-12).
+
 ## 2026-06-14
 - Add file-level copyright and SPDX license metadata to the generated bundle.
 - Improve validation diagnostics for `all`, `any`, `one`, and `not`
