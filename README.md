@@ -58,10 +58,10 @@ pak::pak("hongyuanjia/schemate")
 
 ## Quick Start
 
-The public API uses a single `schema_` prefix and works well in
-pipelines. Start from an example object and infer a conservative schema.
-Schema objects print as the compact JSON-style DSL that can be reviewed
-or stored.
+The core public API uses a `schema_` prefix and works well in pipelines.
+Start from an example object and infer a conservative schema. Schema
+objects print as the compact JSON-style DSL that can be reviewed or
+stored.
 
 ``` r
 library(schemate)
@@ -107,7 +107,53 @@ schema <- payload |>
     schema_infer(keys = "named", arrays = "rest") |>
     schema_compact() |>
     schema_set_desc("$items", "Repository-like result items")
+schema
+```
 
+    ## {
+    ##   "check": {
+    ##     "kind": "list"
+    ##   },
+    ##   "keys": {
+    ##     "type": "named"
+    ##   },
+    ##   "fields": {
+    ##     "items": {
+    ##       "description": "Repository-like result items",
+    ##       "check": {
+    ##         "kind": "list"
+    ##       },
+    ##       "keys": {
+    ##         "type": "unnamed"
+    ##       },
+    ##       "rest": {
+    ##         "check": {
+    ##           "kind": "list"
+    ##         },
+    ##         "keys": {
+    ##           "type": "named"
+    ##         },
+    ##         "fields": {
+    ##           "id": {
+    ##             "check": {
+    ##               "kind": "int"
+    ##             }
+    ##           }
+    ##         },
+    ##         "groups": [
+    ##           {
+    ##             "names": ["name", "label", "slug"],
+    ##             "check": {
+    ##               "kind": "string"
+    ##             }
+    ##           }
+    ##         ]
+    ##       }
+    ##     }
+    ##   }
+    ## }
+
+``` r
 schema |>
     schema_validate(payload, mode = "test")
 ```
@@ -233,7 +279,36 @@ js_schema <- schema_read('{
   },
   "additionalProperties": false
 }')
+js_schema
+```
 
+    ## {
+    ##   "check": {
+    ##     "kind": "list"
+    ##   },
+    ##   "keys": {
+    ##     "type": "named",
+    ##     "must.include": "id",
+    ##     "subset.of": ["id", "tags"]
+    ##   },
+    ##   "fields": {
+    ##     "id": {
+    ##       "check": {
+    ##         "kind": "int",
+    ##         "lower": 1
+    ##       }
+    ##     },
+    ##     "tags": {
+    ##       "check": {
+    ##         "kind": "character",
+    ##         "any.missing": false,
+    ##         "unique": true
+    ##       }
+    ##     }
+    ##   }
+    ## }
+
+``` r
 schema_validate(js_schema, list(id = 1L, tags = c("r", "schema")), mode = "test")
 ```
 
@@ -248,11 +323,10 @@ schema_validate(js_schema, list(id = 1L, extra = TRUE), mode = "check", name = "
 ``` r
 js_path <- tempfile(fileext = ".json")
 schema_write(js_schema, js_path, format = "json_schema")
-to_json_schema(js_schema)$required
+schema_validate(schema_read(js_path), list(id = 1L, tags = c("r", "schema")), mode = "test")
 ```
 
-    ## [[1]]
-    ## [1] "id"
+    ## [1] TRUE
 
 See the [JSON Schema (Draft 2020-12)
 article](https://hongyuanjia.github.io/schemate/articles/json-schema.html)
