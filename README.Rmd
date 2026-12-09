@@ -20,11 +20,15 @@ validates a value with `checkmate::check_int(x, lower = 1)` at the matched input
 path.
 
 The package is meant for package authors and pipeline authors who want a compact
-R-native schema format without adopting the full JSON Schema vocabulary. It is a
-good fit for structural contracts around R objects, nested lists, JSON-like
-payloads, or package-facing inputs. If you need standards-compliant JSON
-document validation or tabular data-quality reporting, use a tool built for that
-domain.
+R-native schema format without taking on external JavaScript validator
+dependencies. It is a good fit for structural contracts around R objects, nested
+lists, JSON-like payloads, or package-facing inputs, and it also supports
+bidirectional [JSON Schema (Draft 2020-12)](https://json-schema.org/) import
+and export (`from_json_schema()`, `to_json_schema()`, and `format` support in
+`schema_read()` / `schema_write()`) for its `checkmate`-equivalent subset with
+zero extra runtime dependencies. If you need full Draft 2020-12 validation
+(such as `if`/`then`/`else` or `unevaluatedProperties`) or tabular data-quality
+reporting, use a tool built for that domain.
 
 A typical workflow is:
 
@@ -52,7 +56,7 @@ pak::pak("hongyuanjia/schemate")
 
 ## Quick Start
 
-The public API uses a single `schema_` prefix and works well in pipelines.
+The core public API uses a `schema_` prefix and works well in pipelines.
 Start from an example object and infer a conservative schema. Schema objects
 print as the compact JSON-style DSL that can be reviewed or stored.
 
@@ -79,6 +83,7 @@ schema <- payload |>
     schema_infer(keys = "named", arrays = "rest") |>
     schema_compact() |>
     schema_set_desc("$items", "Repository-like result items")
+schema
 
 schema |>
     schema_validate(payload, mode = "test")
@@ -152,6 +157,51 @@ Example schema files are installed under `inst/extdata`:
 system.file("extdata", "person-schema.json", package = "schemate")
 ```
 
+## JSON Schema (Draft 2020-12)
+
+`schemate` can also read and write
+[JSON Schema (Draft 2020-12)](https://json-schema.org/) documents directly with
+`from_json_schema()`, `to_json_schema()`, `schema_read()`, and `schema_write()`
+without adding any runtime dependencies beyond `checkmate` and `S7` (plus
+optional `jsonlite` for JSON text/file IO).
+
+`schemate` does **not** aim to support arbitrary JSON Schema documents or act as
+a fully JSON Schema-compliant validator; its primary goal is bidirectional
+export and re-import of `schemate`'s own DSL as Draft 2020-12 JSON Schema
+(unsupported keywords error loudly — use
+[`jsonvalidate`](https://docs.ropensci.org/jsonvalidate/) when full JSON Schema
+compliance is required).
+
+`schema_read()` auto-detects Draft 2020-12 schemas by default (`format = "auto"`),
+and `schema_write(..., format = "json_schema")` exports any `SchemaDoc`,
+`SchemaFlat`, or `SchemaNode`:
+
+```{r json-schema}
+js_schema <- schema_read('{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "integer", "minimum": 1 },
+    "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+  },
+  "additionalProperties": false
+}')
+js_schema
+
+schema_validate(js_schema, list(id = 1L, tags = c("r", "schema")), mode = "test")
+schema_validate(js_schema, list(id = 1L, extra = TRUE), mode = "check", name = "payload")
+
+js_path <- tempfile(fileext = ".json")
+schema_write(js_schema, js_path, format = "json_schema")
+schema_validate(schema_read(js_path), list(id = 1L, tags = c("r", "schema")), mode = "test")
+```
+
+See the [JSON Schema (Draft 2020-12) article](https://hongyuanjia.github.io/schemate/articles/json-schema.html)
+for array representations (`representation = "r"` vs `"json"`), lossless
+round-tripping (`extensions = TRUE` vs `FALSE`), keyword mapping, and strict
+validation rules.
+
 ## Validation Modes
 
 `schema_validate()` supports four modes:
@@ -176,10 +226,10 @@ usethis::use_standalone("hongyuanjia/schemate", "schema", ref = "standalone")
 ```
 
 The imported file contains the core schema lifecycle: inference, edit helpers,
-JSON IO, flattening, and validation. The target package still needs to declare
-the standalone imports: `checkmate` and `S7` for core schema work, and
-`jsonlite` in `Suggests` or `Imports` if it calls `schema_read()` or
-`schema_write()`. See the [Standalone Use article](https://hongyuanjia.github.io/schemate/articles/standalone.html)
+JSON and JSON Schema (Draft 2020-12) IO, flattening, and validation. The target
+package still needs to declare the standalone imports: `checkmate` and `S7` for
+core schema work, and `jsonlite` in `Suggests` or `Imports` if it calls
+`schema_read()` or `schema_write()`. See the [Standalone Use article](https://hongyuanjia.github.io/schemate/articles/standalone.html)
 for details.
 
 ## Relation to Other Tools
@@ -192,10 +242,13 @@ checks: infer, edit, serialize, read, and validate.
 tabular data quality workflows, reporting, and column-oriented validation plans.
 `schemate` is deliberately narrower and more structural: it describes R values,
 R object names, nested lists, JSON-like payloads, and package-facing input
-contracts. It is not a replacement for
-[JSON Schema](https://json-schema.org/) or
-[`jsonvalidate`](https://docs.ropensci.org/jsonvalidate/), which are better
-choices when you need standards-compliant JSON document validation.
+contracts. While `schemate` supports bidirectional
+[JSON Schema (Draft 2020-12)](https://json-schema.org/) import and export for
+its `checkmate`-equivalent subset with zero extra runtime dependencies, it is
+not a full JSON Schema engine; use
+[`jsonvalidate`](https://docs.ropensci.org/jsonvalidate/) when you need the
+complete Draft 2020-12 vocabulary (such as `if`/`then`/`else`,
+`unevaluatedProperties`, `format`, or remote `$ref`).
 
 The R validation ecosystem is broad:
 

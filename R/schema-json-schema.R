@@ -1,0 +1,2052 @@
+#' @include schema-doc.R
+
+# shared constants & helpers {{{
+SCHEMA_JSON_SCHEMA_DRAFT_2020_12 <- "https://json-schema.org/draft/2020-12/schema"
+
+SCHEMA_JSON_SCHEMA_ANNOTATIONS <- c(
+    "title",
+    "$id",
+    "$comment",
+    "default",
+    "examples",
+    "deprecated",
+    "readOnly",
+    "writeOnly"
+)
+
+SCHEMA_JSON_SCHEMA_UNSUPPORTED_KEYWORDS <- c(
+    "format",
+    "if",
+    "then",
+    "else",
+    "dependentRequired",
+    "dependentSchemas",
+    "dependencies",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+    "contains",
+    "minContains",
+    "maxContains",
+    "propertyNames",
+    "multipleOf",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "contentEncoding",
+    "contentMediaType",
+    "contentSchema",
+    "$anchor",
+    "$dynamicRef",
+    "$dynamicAnchor",
+    "$vocabulary",
+    "definitions",
+    "additionalItems"
+)
+
+SCHEMA_JSON_SCHEMA_SUPPORTED_KEYWORDS <- c(
+    "$schema",
+    "$defs",
+    "$ref",
+    "description",
+    "type",
+    "enum",
+    "const",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "minimum",
+    "maximum",
+    "properties",
+    "patternProperties",
+    "required",
+    "additionalProperties",
+    "minProperties",
+    "maxProperties",
+    "items",
+    "prefixItems",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "not",
+    "x-schemate"
+)
+
+SCHEMA_JSON_SCHEMA_SHARED_KEYS <- c("$defs", "$ref", "description", "not")
+
+SCHEMA_JSON_SCHEMA_DETECT_KEYS <- setdiff(
+    c(
+        SCHEMA_JSON_SCHEMA_SUPPORTED_KEYWORDS,
+        SCHEMA_JSON_SCHEMA_ANNOTATIONS,
+        SCHEMA_JSON_SCHEMA_UNSUPPORTED_KEYWORDS
+    ),
+    SCHEMA_JSON_SCHEMA_SHARED_KEYS
+)
+
+SCHEMA_JSON_SCHEMA_SCHEMATE_KEYS <- c(
+    "version",
+    "check",
+    "fields",
+    "groups",
+    "patterns",
+    "positions",
+    "rest",
+    "keys",
+    "all",
+    "any",
+    "one"
+)
+
+SCHEMA_JSON_SCHEMA_TYPES <- c("string", "number", "integer", "boolean", "null", "object", "array")
+SCHEMA_JSON_SCHEMA_STRING_KEYWORDS <- c("minLength", "maxLength", "pattern")
+SCHEMA_JSON_SCHEMA_NUMBER_KEYWORDS <- c("minimum", "maximum")
+SCHEMA_JSON_SCHEMA_OBJECT_KEYWORDS <- c(
+    "properties",
+    "patternProperties",
+    "required",
+    "additionalProperties",
+    "minProperties",
+    "maxProperties"
+)
+SCHEMA_JSON_SCHEMA_ARRAY_KEYWORDS <- c("items", "prefixItems", "minItems", "maxItems", "uniqueItems")
+SCHEMA_JSON_SCHEMA_COMBINATOR_KEYWORDS <- c("allOf", "anyOf", "oneOf", "not")
+SCHEMA_JSON_SCHEMA_EXT_KEYS <- c("version", "check", "keys", "groups", "pattern_overlap")
+
+SCHEMA_JSON_SCHEMA_VECTOR_CHECK_ARGS <- c(
+    "choices",
+    "types",
+    "levels",
+    "classes",
+    "key",
+    "index",
+    "y",
+    "d",
+    "extension"
+)
+
+SCHEMA_JSON_SCHEMA_VECTOR_NAMES_ARGS <- c(
+    "subset.of",
+    "must.include",
+    "permutation.of",
+    "identical.to",
+    "disjunct.from"
+)
+
+SCHEMA_JSON_SCHEMA_ATOMIC_VECTOR_KINDS <- c(
+    "character",
+    "numeric",
+    "double",
+    "integerish",
+    "integer",
+    "logical",
+    "subset"
+)
+
+SCHEMA_JSON_SCHEMA_NA_VECTOR_KINDS <- c(
+    "character",
+    "numeric",
+    "integerish",
+    "logical"
+)
+
+schema_json_schema__error <- function(path, message) {
+    stop(sprintf("JSON Schema at '%s' is invalid:\n- %s", path, message), call. = FALSE)
+}
+
+schema_json_schema__empty_object <- function() {
+    stats::setNames(list(), character())
+}
+
+schema_json_schema__as_json_array <- function(x) {
+    if (is.null(x) || !length(x)) {
+        return(list())
+    }
+    unname(as.list(x))
+}
+
+schema_json_schema__escape_pointer_token <- function(token) {
+    token <- gsub("~", "~0", token, fixed = TRUE)
+    gsub("/", "~1", token, fixed = TRUE)
+}
+
+schema_json_schema__unescape_pointer_token <- function(token) {
+    token <- gsub("~1", "/", token, fixed = TRUE)
+    gsub("~0", "~", token, fixed = TRUE)
+}
+
+schema_json_schema__is_whole_number <- function(x) {
+    checkmate::test_number(x, finite = TRUE) &&
+        abs(x - round(x)) <= sqrt(.Machine$double.eps)
+}
+
+schema_json_schema__to_safe_int <- function(val) {
+    if (schema_json_schema__is_whole_number(val) && abs(val) <= .Machine$integer.max) {
+        return(as.integer(round(val)))
+    }
+    val
+}
+
+schema_json_schema__assert_nonneg_int <- function(x, keyword, path) {
+    if (!schema_json_schema__is_whole_number(x) || x < 0) {
+        schema_json_schema__error(
+            path,
+            sprintf("Keyword `%s` must be a non-negative integer.", keyword)
+        )
+    }
+    schema_json_schema__to_safe_int(x)
+}
+
+schema_json_schema__assert_number <- function(x, keyword, path) {
+    if (!checkmate::test_number(x, finite = TRUE)) {
+        schema_json_schema__error(
+            path,
+            sprintf("Keyword `%s` must be a finite number.", keyword)
+        )
+    }
+    x
+}
+
+schema_json_schema__assert_flag <- function(x, keyword, path) {
+    if (!checkmate::test_flag(x)) {
+        schema_json_schema__error(
+            path,
+            sprintf("Keyword `%s` must be a boolean (`true` or `false`).", keyword)
+        )
+    }
+    x
+}
+
+schema_json_schema__assert_string <- function(x, keyword, path) {
+    if (!checkmate::test_string(x)) {
+        schema_json_schema__error(
+            path,
+            sprintf("Keyword `%s` must be a string.", keyword)
+        )
+    }
+    x
+}
+
+schema_json_schema__assert_named_map <- function(x, keyword, path) {
+    if (!is.list(x) || (length(x) && !isTRUE(checkmate::check_names(names(x), type = "unique")))) {
+        schema_json_schema__error(path, sprintf("Keyword `%s` must be a uniquely named object.", keyword))
+    }
+    invisible(TRUE)
+}
+
+schema_json_schema__find_pattern_overlap <- function(prop_names, patterns) {
+    if (!length(prop_names) || !length(patterns)) {
+        return(NULL)
+    }
+    for (pat in patterns) {
+        hits <- prop_names[grepl(pat, prop_names)]
+        if (length(hits)) {
+            return(list(property = hits[[1L]], pattern = pat))
+        }
+    }
+    NULL
+}
+
+schema_json_schema__check_max_chars <- function(kind, path) {
+    if (!"max.chars" %in% schema_utils__checkmate_args(kind)) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "Keyword `maxLength` requires `checkmate::check_%s(max.chars = ...)`, which is not supported by the installed version of `checkmate`.",
+                kind
+            )
+        )
+    }
+}
+
+schema_json_schema__extract_array <- function(x, keyword, path) {
+    if (is.list(x)) {
+        if (!is.null(names(x))) {
+            schema_json_schema__error(path, sprintf("Keyword `%s` must be a JSON array, not an object.", keyword))
+        }
+        return(unname(x))
+    }
+    if (is.atomic(x) && !is.null(x)) {
+        if (!is.null(names(x))) {
+            schema_json_schema__error(path, sprintf("Keyword `%s` must be an unnamed array.", keyword))
+        }
+        return(unname(as.list(x)))
+    }
+    schema_json_schema__error(path, sprintf("Keyword `%s` must be a JSON array.", keyword))
+}
+
+schema_json_schema__extract_string_array <- function(x, keyword, path, unique = FALSE, min_len = 0L) {
+    arr <- schema_json_schema__extract_array(x, keyword, path)
+    if (length(arr) < min_len) {
+        schema_json_schema__error(
+            path,
+            sprintf("Keyword `%s` must contain at least %d item(s).", keyword, min_len)
+        )
+    }
+    if (!length(arr)) {
+        return(character())
+    }
+    out <- character(length(arr))
+    for (i in seq_along(arr)) {
+        val <- arr[[i]]
+        if (!checkmate::test_string(val)) {
+            schema_json_schema__error(
+                path,
+                sprintf("Keyword `%s` item %d must be a string.", keyword, i)
+            )
+        }
+        out[[i]] <- val
+    }
+    if (unique && anyDuplicated(out)) {
+        schema_json_schema__error(
+            path,
+            sprintf("Keyword `%s` must not contain duplicate values ('%s').", keyword, out[duplicated(out)][[1L]])
+        )
+    }
+    out
+}
+
+schema_json_schema__normalize_checkmate_args <- function(fun, args) {
+    if (!length(args)) {
+        return(list())
+    }
+
+    defaults <- as.list(formals(fun))
+    matched <- match.call(
+        definition = fun,
+        call = as.call(c(list(quote(check), quote(.x)), args)),
+        expand.dots = TRUE
+    )
+    matched <- as.list(matched)[-1L]
+    matched$x <- NULL
+
+    out <- list()
+    for (name in names(matched)) {
+        if (name %in% names(defaults) && !identical(defaults[[name]], quote(expr = ))) {
+            def_expr <- defaults[[name]]
+            if (identical(matched[[name]], def_expr)) {
+                next
+            }
+            def_val <- tryCatch(eval(def_expr, envir = environment(fun)), error = function(e) NULL)
+            if (!is.null(def_val) && identical(matched[[name]], def_val)) {
+                next
+            }
+        }
+        out[[name]] <- matched[[name]]
+    }
+
+    out
+}
+
+schema_json_schema__normalize_check_args <- function(kind, args) {
+    schema_json_schema__normalize_checkmate_args(schema_utils__checkmate_fun(kind), args)
+}
+
+schema_json_schema__normalize_names_args <- function(args) {
+    schema_json_schema__normalize_checkmate_args(checkmate::check_names, args)
+}
+
+schema_json_schema__detect_node_formats <- function(x, allow_shorthand = FALSE) {
+    if (!is.list(x)) {
+        return(character())
+    }
+    nms <- names(x)
+    if (is.null(nms)) {
+        return(character())
+    }
+
+    sm_keys <- if (allow_shorthand) c(SCHEMA_JSON_SCHEMA_SCHEMATE_KEYS, "kind") else SCHEMA_JSON_SCHEMA_SCHEMATE_KEYS
+    js_hits <- intersect(nms, SCHEMA_JSON_SCHEMA_DETECT_KEYS)
+    sm_hits <- intersect(nms, sm_keys)
+
+    if (length(js_hits) && length(sm_hits)) {
+        stop(
+            sprintf(
+                "Cannot auto-detect schema format: keys mix JSON Schema (%s) and schemate (%s) keywords.",
+                paste0("'", js_hits, "'", collapse = ", "),
+                paste0("'", sm_hits, "'", collapse = ", ")
+            ),
+            call. = FALSE
+        )
+    }
+
+    found <- character()
+    if (length(js_hits)) {
+        found <- c(found, "json_schema")
+    }
+    if (length(sm_hits)) {
+        found <- c(found, "schemate")
+    }
+    if (length(found)) {
+        return(unique(found))
+    }
+
+    if ("$defs" %in% nms && is.list(x[["$defs"]])) {
+        for (def_node in x[["$defs"]]) {
+            found <- c(found, schema_json_schema__detect_node_formats(def_node, allow_shorthand = FALSE))
+        }
+    }
+    if ("not" %in% nms && is.list(x[["not"]])) {
+        found <- c(found, schema_json_schema__detect_node_formats(x[["not"]], allow_shorthand = TRUE))
+    }
+
+    found <- unique(found)
+    if (!length(found) && all(nms %in% c("$defs", "description"))) {
+        return("json_schema")
+    }
+
+    found
+}
+
+schema_json_schema__detect_format <- function(x) {
+    if (!is.list(x) || is.null(names(x))) {
+        return("schemate")
+    }
+
+    found <- schema_json_schema__detect_node_formats(x, allow_shorthand = FALSE)
+    if (length(found) > 1L) {
+        stop(
+            "Cannot auto-detect schema format: document mixes JSON Schema and schemate keywords across definitions/nodes.",
+            call. = FALSE
+        )
+    }
+
+    if (identical(found, "json_schema")) "json_schema" else "schemate"
+}
+
+schema_json_schema__decode_tagged_value <- function(val) {
+    tag <- val[["$schemate_type"]]
+    if (identical(tag, "POSIXct")) {
+        secs <- as.numeric(val[["epoch"]])
+        if ("tzone" %in% names(val) && is.character(val[["tzone"]])) {
+            return(structure(secs, class = c("POSIXct", "POSIXt"), tzone = val[["tzone"]]))
+        }
+        return(structure(secs, class = c("POSIXct", "POSIXt")))
+    }
+
+    raw_vals <- val[["values"]]
+    if (!is.list(raw_vals)) {
+        raw_vals <- as.list(raw_vals)
+    }
+    is_null_el <- function(el) is.null(el) || (is.list(el) && !length(el))
+    if (identical(tag, "character")) {
+        return(vapply(raw_vals, function(el) if (is_null_el(el)) NA_character_ else as.character(el), character(1L)))
+    }
+    if (identical(tag, "logical")) {
+        return(vapply(raw_vals, function(el) if (is_null_el(el)) NA else as.logical(el), logical(1L)))
+    }
+    if (identical(tag, "integer")) {
+        return(vapply(raw_vals, function(el) if (is_null_el(el)) NA_integer_ else as.integer(el), integer(1L)))
+    }
+    if (identical(tag, "double")) {
+        return(vapply(raw_vals, function(el) {
+            if (is_null_el(el)) {
+                return(NA_real_)
+            }
+            if (is.character(el)) {
+                return(switch(el, `NA` = NA_real_, `NaN` = NaN, `Inf` = Inf, `-Inf` = -Inf, as.numeric(el)))
+            }
+            as.numeric(el)
+        }, numeric(1L)))
+    }
+    val
+}
+
+schema_json_schema__decode_arg_value <- function(val, name, vector_args) {
+    if (is.list(val) && !is.null(names(val)) && "$schemate_type" %in% names(val)) {
+        return(schema_json_schema__decode_tagged_value(val))
+    }
+    if (is.list(val) && is.null(names(val))) {
+        if (!length(val)) {
+            if (name %in% vector_args) {
+                return(character(0))
+            }
+            return(list())
+        }
+        if (all(vapply(val, function(el) is.character(el) && length(el) == 1L, logical(1L)))) {
+            return(vapply(val, identity, character(1L)))
+        }
+        if (all(vapply(val, function(el) is.logical(el) && length(el) == 1L, logical(1L)))) {
+            return(vapply(val, identity, logical(1L)))
+        }
+        if (all(vapply(val, function(el) is.integer(el) && length(el) == 1L, logical(1L)))) {
+            return(vapply(val, identity, integer(1L)))
+        }
+        if (all(vapply(val, function(el) is.numeric(el) && !is.logical(el) && length(el) == 1L, logical(1L)))) {
+            return(vapply(val, as.numeric, numeric(1L)))
+        }
+    }
+    val
+}
+
+schema_json_schema__decode_check_args <- function(kind, args, path) {
+    if (is.null(args)) {
+        return(list())
+    }
+    if (!is.list(args) || (length(args) && is.null(names(args)))) {
+        schema_json_schema__error(path, "`x-schemate$check$args` must be a named object.")
+    }
+    if (!length(args)) {
+        return(list())
+    }
+
+    out <- stats::setNames(vector("list", length(args)), names(args))
+    for (nm in names(args)) {
+        val <- schema_json_schema__decode_arg_value(args[[nm]], nm, SCHEMA_JSON_SCHEMA_VECTOR_CHECK_ARGS)
+        if (identical(kind, "date") && nm %in% c("lower", "upper") && is.character(val)) {
+            val <- as.Date(val)
+        } else if (identical(kind, "posixct") && nm %in% c("lower", "upper") && is.character(val)) {
+            val <- as.POSIXct(val, tz = "UTC")
+        }
+        out[[nm]] <- val
+    }
+    out
+}
+
+schema_json_schema__decode_names_args <- function(args, path) {
+    if (!is.list(args) || (length(args) && is.null(names(args)))) {
+        schema_json_schema__error(path, "`x-schemate$keys` must be `false`, `null`, or a named object.")
+    }
+    if (!length(args)) {
+        return(list())
+    }
+
+    out <- stats::setNames(vector("list", length(args)), names(args))
+    for (nm in names(args)) {
+        out[[nm]] <- schema_json_schema__decode_arg_value(args[[nm]], nm, SCHEMA_JSON_SCHEMA_VECTOR_NAMES_ARGS)
+    }
+    out
+}
+# }}}
+
+# import: from_json_schema {{{
+schema_json_schema__import_ctx <- function(defs = character(), representation = "r", extensions = TRUE) {
+    ctx <- new.env(parent = emptyenv())
+    ctx$defs <- defs
+    ctx$representation <- representation
+    ctx$extensions <- extensions
+    ctx
+}
+
+schema_json_schema__assert_draft_2020_12 <- function(schema_uri, path) {
+    schema_json_schema__assert_string(schema_uri, "$schema", path)
+    if (!grepl("^https?://json-schema\\.org/draft/2020-12/schema#?$", schema_uri, useBytes = TRUE)) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "Unsupported `$schema` '%s'; only JSON Schema Draft 2020-12 ('%s') is supported.",
+                schema_uri,
+                SCHEMA_JSON_SCHEMA_DRAFT_2020_12
+            )
+        )
+    }
+}
+
+schema_json_schema__assert_schema_object <- function(x, path) {
+    if (checkmate::test_flag(x)) {
+        schema_json_schema__error(
+            path,
+            sprintf("Boolean schema (`%s`) is not supported at node positions.", if (x) "true" else "false")
+        )
+    }
+    if (!is.list(x)) {
+        schema_json_schema__error(path, "Schema node must be a JSON object (named R list).")
+    }
+    if (length(x) > 0L) {
+        res <- checkmate::check_names(names(x), type = "unique")
+        if (!isTRUE(res)) {
+            schema_json_schema__error(path, sprintf("Schema node must be a uniquely named object: %s", res))
+        }
+    }
+}
+
+schema_json_schema__validate_keywords <- function(x, path, root = FALSE) {
+    nms <- names(x)
+    if (!length(nms)) {
+        return(invisible(TRUE))
+    }
+
+    if (!root && "$schema" %in% nms) {
+        schema_json_schema__error(path, "`$schema` is only supported at the root schema document.")
+    }
+    if (!root && "$defs" %in% nms) {
+        schema_json_schema__error(path, "`$defs` is only supported at the root schema document.")
+    }
+
+    unsup <- intersect(nms, SCHEMA_JSON_SCHEMA_UNSUPPORTED_KEYWORDS)
+    if (length(unsup)) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "Unsupported JSON Schema keyword(s): %s.",
+                paste0("`", unsup, "`", collapse = ", ")
+            )
+        )
+    }
+
+    allowed <- c(SCHEMA_JSON_SCHEMA_SUPPORTED_KEYWORDS, SCHEMA_JSON_SCHEMA_ANNOTATIONS)
+    unknown <- setdiff(nms, allowed)
+    if (length(unknown)) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "Unknown JSON Schema keyword(s): %s.",
+                paste0("`", unknown, "`", collapse = ", ")
+            )
+        )
+    }
+
+    invisible(TRUE)
+}
+
+schema_json_schema__extract_desc <- function(x, path) {
+    if (!"description" %in% names(x) || is.null(x[["description"]])) {
+        return(NULL)
+    }
+    desc <- schema_json_schema__assert_string(x[["description"]], "description", path)
+    if (!nzchar(desc)) {
+        return(NULL)
+    }
+    desc
+}
+
+schema_json_schema__validate_ext <- function(ext, path, root = FALSE) {
+    if (is.null(ext)) {
+        return(NULL)
+    }
+    schema_json_schema__assert_named_map(ext, "x-schemate", path)
+    allowed <- if (root) SCHEMA_JSON_SCHEMA_EXT_KEYS else setdiff(SCHEMA_JSON_SCHEMA_EXT_KEYS, "version")
+    unknown <- setdiff(names(ext), allowed)
+    if (length(unknown)) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "Unknown key(s) in `x-schemate`: %s.",
+                paste0("`", unknown, "`", collapse = ", ")
+            )
+        )
+    }
+    if ("pattern_overlap" %in% names(ext)) {
+        schema_json_schema__assert_flag(ext[["pattern_overlap"]], "x-schemate$pattern_overlap", path)
+    }
+    ext
+}
+
+schema_json_schema__parse_ref <- function(ref, path, defs) {
+    schema_json_schema__assert_string(ref, "$ref", path)
+
+    if (!startsWith(ref, "#/$defs/")) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "Unsupported `$ref` '%s'; only local `#/$defs/<name>` pointers are supported.",
+                ref
+            )
+        )
+    }
+
+    raw_token <- substring(ref, nchar("#/$defs/") + 1L)
+    if (!nzchar(raw_token)) {
+        schema_json_schema__error(path, "`$ref` must specify a definition name after `#/$defs/`.")
+    }
+    if (grepl("/", raw_token, fixed = TRUE)) {
+        schema_json_schema__error(
+            path,
+            sprintf("Unsupported `$ref` '%s'; nested JSON pointers under `#/$defs/` are not supported.", ref)
+        )
+    }
+
+    def_name <- schema_json_schema__unescape_pointer_token(raw_token)
+    if (grepl("/", def_name, fixed = TRUE)) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "`$ref` '%s' decodes to definition name '%s' containing '/', which is forbidden in `SchemaDoc`.",
+                ref,
+                def_name
+            )
+        )
+    }
+    if (!def_name %in% defs) {
+        schema_json_schema__error(
+            path,
+            sprintf("`$ref` target '#/$defs/%s' does not exist in `$defs`.", def_name)
+        )
+    }
+
+    paste0("#/$defs/", def_name)
+}
+
+schema_json_schema__scalar_type <- function(val) {
+    if (is.null(val)) {
+        return("null")
+    }
+    if (checkmate::test_string(val)) {
+        return("string")
+    }
+    if (checkmate::test_flag(val)) {
+        return("boolean")
+    }
+    if (checkmate::test_number(val, finite = TRUE)) {
+        if (is.integer(val) || schema_json_schema__is_whole_number(val)) {
+            return("integer")
+        }
+        return("number")
+    }
+    NULL
+}
+
+schema_json_schema__scalar_matches_types <- function(val, types) {
+    st <- schema_json_schema__scalar_type(val)
+    if (is.null(st)) {
+        return(FALSE)
+    }
+    if (st == "integer") {
+        return(any(c("integer", "number") %in% types))
+    }
+    st %in% types
+}
+
+schema_json_schema__scalar_to_node <- function(val, preferred_types = NULL, desc = NULL) {
+    if (is.null(val)) {
+        return(SchemaNodeLeaf(value = SchemaRuleCheck(kind = "null"), desc = desc))
+    }
+    if (is.character(val)) {
+        return(SchemaNodeLeaf(value = SchemaRuleCheck(kind = "choice", args = list(choices = val)), desc = desc))
+    }
+    if (is.logical(val)) {
+        kind <- if (isTRUE(val)) "true" else "false"
+        return(SchemaNodeLeaf(value = SchemaRuleCheck(kind = kind), desc = desc))
+    }
+    if (is.numeric(val)) {
+        use_int <- if (!is.null(preferred_types)) {
+            ("integer" %in% preferred_types) && !("number" %in% preferred_types)
+        } else {
+            is.integer(val)
+        }
+        kind <- if (use_int) "int" else "number"
+        bound <- if (use_int) schema_json_schema__to_safe_int(val) else val
+        return(SchemaNodeLeaf(
+            value = SchemaRuleCheck(kind = kind, args = list(lower = bound, upper = bound)),
+            desc = desc
+        ))
+    }
+    stop("Internal error: expected JSON scalar value.", call. = FALSE)
+}
+
+schema_json_schema__import_const <- function(x, types, path, desc) {
+    val <- x[["const"]]
+    st <- schema_json_schema__scalar_type(val)
+    if (is.null(st)) {
+        schema_json_schema__error(
+            path,
+            "Keyword `const` only supports scalar values (string, number, integer, boolean, null); non-scalar values are not supported."
+        )
+    }
+    if (!is.null(types) && !schema_json_schema__scalar_matches_types(val, types)) {
+        schema_json_schema__error(
+            path,
+            sprintf("Keyword `const` value of type '%s' contradicts `type`.", st)
+        )
+    }
+    schema_json_schema__scalar_to_node(val, preferred_types = types, desc = desc)
+}
+
+schema_json_schema__import_enum <- function(x, types, path, desc) {
+    vals <- schema_json_schema__extract_array(x[["enum"]], "enum", path)
+    if (!length(vals)) {
+        schema_json_schema__error(path, "Keyword `enum` must not be empty.")
+    }
+
+    val_types <- character(length(vals))
+    for (i in seq_along(vals)) {
+        st <- schema_json_schema__scalar_type(vals[[i]])
+        if (is.null(st)) {
+            schema_json_schema__error(
+                path,
+                sprintf(
+                    "Keyword `enum` item %d must be a scalar value (string, number, integer, boolean, null); non-scalar values are not supported.",
+                    i
+                )
+            )
+        }
+        if (!is.null(types) && !schema_json_schema__scalar_matches_types(vals[[i]], types)) {
+            schema_json_schema__error(
+                path,
+                sprintf("Keyword `enum` item %d of type '%s' contradicts `type`.", i, st)
+            )
+        }
+        val_types[[i]] <- st
+    }
+
+    if (length(vals) == 1L) {
+        return(schema_json_schema__scalar_to_node(vals[[1L]], preferred_types = types, desc = desc))
+    }
+
+    if (all(val_types == "string")) {
+        choices <- unique(vapply(vals, identity, character(1L)))
+        return(SchemaNodeLeaf(
+            value = SchemaRuleCheck(kind = "choice", args = list(choices = choices)),
+            desc = desc
+        ))
+    }
+
+    if (all(val_types %in% c("string", "null")) && any(val_types == "string")) {
+        str_vals <- vals[val_types == "string"]
+        choices <- unique(vapply(str_vals, identity, character(1L)))
+        return(SchemaNodeLeaf(
+            value = SchemaRuleCheck(kind = "choice", args = list(choices = choices, null.ok = TRUE)),
+            desc = desc
+        ))
+    }
+
+    if (all(val_types == "null")) {
+        return(SchemaNodeLeaf(value = SchemaRuleCheck(kind = "null"), desc = desc))
+    }
+
+    branches <- list()
+    str_seen <- FALSE
+    all_strings <- unique(vapply(vals[val_types == "string"], identity, character(1L)))
+
+    for (i in seq_along(vals)) {
+        if (val_types[[i]] == "string") {
+            if (!str_seen) {
+                branches[[length(branches) + 1L]] <- SchemaNodeLeaf(
+                    value = SchemaRuleCheck(kind = "choice", args = list(choices = all_strings))
+                )
+                str_seen <- TRUE
+            }
+        } else {
+            branches[[length(branches) + 1L]] <- schema_json_schema__scalar_to_node(
+                vals[[i]],
+                preferred_types = types
+            )
+        }
+    }
+
+    if (length(branches) == 1L) {
+        out <- branches[[1L]]
+        if (!is.null(desc)) {
+            out <- S7::set_props(out, desc = desc)
+        }
+        return(out)
+    }
+
+    SchemaNodeAnyCmpt(branches = branches, desc = desc)
+}
+
+schema_json_schema__parse_types <- function(x, path) {
+    if (!"type" %in% names(x)) {
+        return(NULL)
+    }
+    raw_type <- x[["type"]]
+    types <- if (checkmate::test_string(raw_type)) {
+        raw_type
+    } else {
+        schema_json_schema__extract_string_array(raw_type, "type", path, unique = TRUE, min_len = 1L)
+    }
+
+    bad <- setdiff(types, SCHEMA_JSON_SCHEMA_TYPES)
+    if (length(bad)) {
+        schema_json_schema__error(
+            path,
+            sprintf(
+                "Invalid `type` value(s): %s. Allowed types are: %s.",
+                paste0("'", bad, "'", collapse = ", "),
+                paste0("'", SCHEMA_JSON_SCHEMA_TYPES, "'", collapse = ", ")
+            )
+        )
+    }
+    types
+}
+
+schema_json_schema__import_string_args <- function(x, kind, path) {
+    args <- list()
+    if ("minLength" %in% names(x)) {
+        args$min.chars <- schema_json_schema__assert_nonneg_int(x[["minLength"]], "minLength", path)
+    }
+    if ("maxLength" %in% names(x)) {
+        schema_json_schema__check_max_chars(kind, path)
+        args$max.chars <- schema_json_schema__assert_nonneg_int(x[["maxLength"]], "maxLength", path)
+    }
+    if ("pattern" %in% names(x)) {
+        args$pattern <- schema_json_schema__assert_string(x[["pattern"]], "pattern", path)
+    }
+    args
+}
+
+schema_json_schema__import_number_args <- function(x, is_int, path) {
+    args <- list()
+    if ("minimum" %in% names(x)) {
+        val <- schema_json_schema__assert_number(x[["minimum"]], "minimum", path)
+        args$lower <- if (is_int) schema_json_schema__to_safe_int(val) else val
+    }
+    if ("maximum" %in% names(x)) {
+        val <- schema_json_schema__assert_number(x[["maximum"]], "maximum", path)
+        args$upper <- if (is_int) schema_json_schema__to_safe_int(val) else val
+    }
+    if (!is_int && (is.null(args$lower) || is.null(args$upper))) {
+        args$finite <- TRUE
+    }
+    args
+}
+
+schema_json_schema__import_string <- function(x, path, null_ok = FALSE, desc = NULL) {
+    args <- schema_json_schema__import_string_args(x, "string", path)
+    if (isTRUE(null_ok)) {
+        args$null.ok <- TRUE
+    }
+    SchemaNodeLeaf(value = SchemaRuleCheck(kind = "string", args = args), desc = desc)
+}
+
+schema_json_schema__import_number <- function(x, kind, path, null_ok = FALSE, desc = NULL) {
+    args <- schema_json_schema__import_number_args(x, identical(kind, "int"), path)
+    if (isTRUE(null_ok)) {
+        args$null.ok <- TRUE
+    }
+    SchemaNodeLeaf(value = SchemaRuleCheck(kind = kind, args = args), desc = desc)
+}
+
+schema_json_schema__import_boolean <- function(null_ok = FALSE, desc = NULL) {
+    args <- if (isTRUE(null_ok)) list(null.ok = TRUE) else list()
+    SchemaNodeLeaf(value = SchemaRuleCheck(kind = "flag", args = args), desc = desc)
+}
+
+schema_json_schema__import_null <- function(desc = NULL) {
+    SchemaNodeLeaf(value = SchemaRuleCheck(kind = "null"), desc = desc)
+}
+
+schema_json_schema__apply_ext_groups <- function(exact, groups_raw, path) {
+    if (is.null(groups_raw)) {
+        return(exact)
+    }
+    groups_list <- schema_json_schema__extract_array(groups_raw, "x-schemate$groups", path)
+    if (!length(groups_list)) {
+        return(exact)
+    }
+
+    exact_map <- stats::setNames(
+        lapply(exact, function(b) b@target),
+        vapply(exact, function(b) b@keys[[1L]], character(1L))
+    )
+    prop_names <- names(exact_map)
+
+    parsed_groups <- vector("list", length(groups_list))
+    seen <- character()
+    for (i in seq_along(groups_list)) {
+        g_keys <- schema_json_schema__extract_string_array(
+            groups_list[[i]],
+            sprintf("x-schemate$groups[%d]", i),
+            path,
+            unique = TRUE,
+            min_len = 2L
+        )
+        missing_keys <- setdiff(g_keys, prop_names)
+        if (length(missing_keys)) {
+            schema_json_schema__error(
+                path,
+                sprintf(
+                    "`x-schemate$groups[%d]` references unknown property key(s): %s.",
+                    i,
+                    paste0("'", missing_keys, "'", collapse = ", ")
+                )
+            )
+        }
+        overlap <- intersect(g_keys, seen)
+        if (length(overlap)) {
+            schema_json_schema__error(
+                path,
+                sprintf(
+                    "`x-schemate$groups[%d]` duplicates key(s) already in another group: %s.",
+                    i,
+                    paste0("'", overlap, "'", collapse = ", ")
+                )
+            )
+        }
+        seen <- c(seen, g_keys)
+        parsed_groups[[i]] <- g_keys
+    }
+
+    key_to_group <- stats::setNames(integer(length(seen)), seen)
+    for (i in seq_along(parsed_groups)) {
+        key_to_group[parsed_groups[[i]]] <- i
+    }
+
+    emitted_groups <- logical(length(parsed_groups))
+    out <- list()
+    for (nm in prop_names) {
+        if (nm %in% names(key_to_group)) {
+            gi <- key_to_group[[nm]]
+            if (!emitted_groups[[gi]]) {
+                g_keys <- parsed_groups[[gi]]
+                out[[length(out) + 1L]] <- SchemaBindingExactCmpt(
+                    keys = g_keys,
+                    target = exact_map[[g_keys[[1L]]]]
+                )
+                emitted_groups[[gi]] <- TRUE
+            }
+        } else {
+            out[[length(out) + 1L]] <- SchemaBindingExactCmpt(
+                keys = nm,
+                target = exact_map[[nm]]
+            )
+        }
+    }
+
+    out
+}
+
+schema_json_schema__decode_ext_check <- function(check_ext, path) {
+    if (!is.list(check_ext) || !"kind" %in% names(check_ext)) {
+        schema_json_schema__error(path, "`x-schemate$check` must be an object with a `kind` string.")
+    }
+    kind <- schema_json_schema__assert_string(check_ext[["kind"]], "x-schemate$check$kind", path)
+    args <- schema_json_schema__decode_check_args(kind, check_ext[["args"]], path)
+    SchemaRuleCheck(kind = kind, args = args)
+}
+
+schema_json_schema__decode_ext_keys <- function(keys_ext, path) {
+    if (is.null(keys_ext) || isFALSE(keys_ext)) {
+        return(NULL)
+    }
+    if (is.logical(keys_ext)) {
+        schema_json_schema__error(path, "`x-schemate$keys` must be `false`, `null`, or a named object.")
+    }
+    SchemaRuleNames(args = schema_json_schema__decode_names_args(keys_ext, path))
+}
+
+schema_json_schema__import_object <- function(x, path, ctx, desc = NULL, ext = NULL) {
+    value_args <- list()
+    if ("minProperties" %in% names(x)) {
+        value_args$min.len <- schema_json_schema__assert_nonneg_int(x[["minProperties"]], "minProperties", path)
+    }
+    if ("maxProperties" %in% names(x)) {
+        value_args$max.len <- schema_json_schema__assert_nonneg_int(x[["maxProperties"]], "maxProperties", path)
+    }
+
+    exact <- list()
+    prop_names <- character()
+    if ("properties" %in% names(x)) {
+        props <- x[["properties"]]
+        schema_json_schema__assert_named_map(props, "properties", path)
+        prop_names <- schema_utils__coalesce(names(props), character())
+        exact <- lapply(prop_names, function(nm) {
+            SchemaBindingExactCmpt(
+                keys = nm,
+                target = schema_json_schema__import_node(
+                    props[[nm]],
+                    path = paste0(path, "$properties$", nm),
+                    ctx = ctx,
+                    root = FALSE
+                )
+            )
+        })
+    }
+
+    patterns <- list()
+    pat_names <- character()
+    if ("patternProperties" %in% names(x)) {
+        pprops <- x[["patternProperties"]]
+        schema_json_schema__assert_named_map(pprops, "patternProperties", path)
+        pat_names <- schema_utils__coalesce(names(pprops), character())
+        if (length(pat_names)) {
+            patterns <- lapply(pat_names, function(pat) {
+                SchemaBindingPatternCmpt(
+                    pattern = pat,
+                    target = schema_json_schema__import_node(
+                        pprops[[pat]],
+                        path = paste0(path, "$patternProperties$", pat),
+                        ctx = ctx,
+                        root = FALSE
+                    )
+                )
+            })
+        }
+    }
+
+    allow_overlap <- ctx$extensions && !is.null(ext) && isTRUE(ext[["pattern_overlap"]])
+    if (!allow_overlap) {
+        overlap <- schema_json_schema__find_pattern_overlap(prop_names, pat_names)
+        if (!is.null(overlap)) {
+            schema_json_schema__error(
+                path,
+                sprintf(
+                    "Declared property '%s' overlaps `patternProperties` regex '%s'. In Draft 2020-12 both schemas apply, whereas `schemate` applies `patterns` only to keys not matched by `fields`/`groups`.",
+                    overlap$property,
+                    overlap$pattern
+                )
+            )
+        }
+    }
+
+    keys_args <- list(type = "named")
+    if ("required" %in% names(x)) {
+        req <- schema_json_schema__extract_string_array(x[["required"]], "required", path, unique = TRUE, min_len = 0L)
+        if (length(req)) {
+            keys_args$must.include <- req
+        }
+    }
+
+    rest <- NULL
+    if ("additionalProperties" %in% names(x)) {
+        add_props <- x[["additionalProperties"]]
+        if (checkmate::test_flag(add_props)) {
+            if (isFALSE(add_props)) {
+                if (length(patterns)) {
+                    schema_json_schema__error(
+                        path,
+                        "`additionalProperties: false` cannot be combined with `patternProperties` in `schemate`."
+                    )
+                }
+                keys_args$subset.of <- prop_names
+            }
+        } else if (is.list(add_props)) {
+            rest <- schema_json_schema__import_node(
+                add_props,
+                path = paste0(path, "$additionalProperties"),
+                ctx = ctx,
+                root = FALSE
+            )
+        } else {
+            schema_json_schema__error(
+                path,
+                "Keyword `additionalProperties` must be a boolean or a schema object."
+            )
+        }
+    }
+
+    if (ctx$extensions && !is.null(ext) && "groups" %in% names(ext)) {
+        exact <- schema_json_schema__apply_ext_groups(exact, ext[["groups"]], path)
+    }
+
+    value <- SchemaRuleCheck(kind = "list", args = value_args)
+    name_rule <- SchemaRuleNames(args = keys_args)
+
+    if (ctx$extensions && !is.null(ext)) {
+        if ("check" %in% names(ext)) {
+            value <- schema_json_schema__decode_ext_check(ext[["check"]], path)
+        }
+        if ("keys" %in% names(ext)) {
+            name_rule <- schema_json_schema__decode_ext_keys(ext[["keys"]], path)
+        }
+    }
+
+    SchemaNodeContainerCmpt(
+        value = value,
+        name = name_rule,
+        exact = exact,
+        patterns = patterns,
+        positions = list(),
+        rest = rest,
+        desc = desc
+    )
+}
+
+schema_json_schema__try_atomic_array <- function(x, path, ctx, bounds, null_ok = FALSE, desc = NULL) {
+    if ("prefixItems" %in% names(x) || !"items" %in% names(x)) {
+        return(NULL)
+    }
+    items <- x[["items"]]
+    if (!is.list(items)) {
+        return(NULL)
+    }
+
+    items_path <- paste0(path, "$items")
+    schema_json_schema__assert_schema_object(items, items_path)
+    schema_json_schema__validate_keywords(items, items_path, root = FALSE)
+
+    if (ctx$extensions && "x-schemate" %in% names(items)) {
+        return(NULL)
+    }
+
+    item_nms <- setdiff(names(items), c(SCHEMA_JSON_SCHEMA_ANNOTATIONS, "description", "x-schemate"))
+    if (!length(item_nms)) {
+        return(NULL)
+    }
+    if (any(c("$ref", "const", SCHEMA_JSON_SCHEMA_COMBINATOR_KEYWORDS) %in% item_nms)) {
+        return(NULL)
+    }
+
+    min_items <- bounds$min
+    max_items <- bounds$max
+    unique_items <- isTRUE(bounds$unique)
+
+    item_types <- schema_json_schema__parse_types(items, items_path)
+
+    # Case 1: items is homogeneous string enum -> `subset` (or `all(character, subset)`)
+    if ("enum" %in% item_nms) {
+        if (!is.null(item_types) && !identical(item_types, "string")) {
+            return(NULL)
+        }
+        if (any(setdiff(item_nms, c("type", "enum", SCHEMA_JSON_SCHEMA_STRING_KEYWORDS)) != "")) {
+            return(NULL)
+        }
+        vals <- schema_json_schema__extract_array(items[["enum"]], "enum", items_path)
+        if (!length(vals)) {
+            schema_json_schema__error(items_path, "Keyword `enum` must not be empty.")
+        }
+        if (!all(vapply(vals, checkmate::test_string, logical(1L)))) {
+            return(NULL)
+        }
+        choices <- unique(vapply(vals, identity, character(1L)))
+        has_str_constraints <- any(SCHEMA_JSON_SCHEMA_STRING_KEYWORDS %in% item_nms)
+
+        if (
+            !has_str_constraints &&
+                is.null(max_items) &&
+                !unique_items &&
+                (is.null(min_items) || min_items %in% c(0L, 1L))
+        ) {
+            sub_args <- list(choices = choices)
+            if (identical(min_items, 1L)) {
+                sub_args$empty.ok <- FALSE
+            }
+            sub_node <- SchemaNodeLeaf(
+                value = SchemaRuleCheck(kind = "subset", args = sub_args),
+                desc = if (isTRUE(null_ok)) NULL else desc
+            )
+            if (isTRUE(null_ok)) {
+                return(SchemaNodeAnyCmpt(
+                    branches = list(sub_node, schema_json_schema__import_null()),
+                    desc = desc
+                ))
+            }
+            return(sub_node)
+        }
+
+        char_args <- c(
+            list(any.missing = FALSE),
+            schema_json_schema__import_string_args(items, "character", items_path)
+        )
+        if (!is.null(min_items)) char_args$min.len <- min_items
+        if (!is.null(max_items)) char_args$max.len <- max_items
+        if (unique_items) char_args$unique <- TRUE
+
+        core <- SchemaNodeAllCmpt(
+            branches = list(
+                SchemaNodeLeaf(value = SchemaRuleCheck(kind = "character", args = char_args)),
+                SchemaNodeLeaf(value = SchemaRuleCheck(kind = "subset", args = list(choices = choices)))
+            ),
+            desc = if (isTRUE(null_ok)) NULL else desc
+        )
+        if (isTRUE(null_ok)) {
+            return(SchemaNodeAnyCmpt(
+                branches = list(core, schema_json_schema__import_null()),
+                desc = desc
+            ))
+        }
+        return(core)
+    }
+
+    if (is.null(item_types) || length(item_types) != 1L) {
+        return(NULL)
+    }
+    scalar_t <- item_types[[1L]]
+    if (!scalar_t %in% c("string", "number", "integer", "boolean")) {
+        return(NULL)
+    }
+
+    args <- list(any.missing = FALSE)
+    if (scalar_t == "string") {
+        extra_kw <- setdiff(item_nms, c("type", SCHEMA_JSON_SCHEMA_STRING_KEYWORDS))
+        if (length(extra_kw)) {
+            schema_json_schema__error(
+                items_path,
+                sprintf("Keyword(s) %s are not valid for `type: \"string\"`.", paste0("`", extra_kw, "`", collapse = ", "))
+            )
+        }
+        args <- c(args, schema_json_schema__import_string_args(items, "character", items_path))
+        kind <- "character"
+    } else if (scalar_t %in% c("number", "integer")) {
+        extra_kw <- setdiff(item_nms, c("type", SCHEMA_JSON_SCHEMA_NUMBER_KEYWORDS))
+        if (length(extra_kw)) {
+            schema_json_schema__error(
+                items_path,
+                sprintf("Keyword(s) %s are not valid for `type: \"%s\"`.", paste0("`", extra_kw, "`", collapse = ", "), scalar_t)
+            )
+        }
+        is_int <- identical(scalar_t, "integer")
+        args <- c(args, schema_json_schema__import_number_args(items, is_int, items_path))
+        kind <- if (is_int) "integerish" else "numeric"
+    } else {
+        extra_kw <- setdiff(item_nms, "type")
+        if (length(extra_kw)) {
+            schema_json_schema__error(
+                items_path,
+                sprintf("Keyword(s) %s are not valid for `type: \"boolean\"`.", paste0("`", extra_kw, "`", collapse = ", "))
+            )
+        }
+        kind <- "logical"
+    }
+
+    if (!is.null(min_items)) args$min.len <- min_items
+    if (!is.null(max_items)) args$max.len <- max_items
+    if (unique_items) args$unique <- TRUE
+    if (isTRUE(null_ok)) args$null.ok <- TRUE
+
+    SchemaNodeLeaf(value = SchemaRuleCheck(kind = kind, args = args), desc = desc)
+}
+
+schema_json_schema__atomic_item_stub <- function(x, ctx) {
+    if (!identical(ctx$representation, "r") || !is.list(x)) {
+        return(NULL)
+    }
+    if ("prefixItems" %in% names(x) || !"items" %in% names(x) || !is.list(x[["items"]])) {
+        return(NULL)
+    }
+    probe <- tryCatch(
+        schema_json_schema__try_atomic_array(
+            x = list(type = "array", items = x[["items"]]),
+            path = "$",
+            ctx = ctx,
+            bounds = list(min = NULL, max = NULL, unique = FALSE)
+        ),
+        error = function(e) NULL
+    )
+    if (is.null(probe)) {
+        return(NULL)
+    }
+    items <- x[["items"]]
+    if ("enum" %in% names(items)) {
+        return(list(type = "string"))
+    }
+    item_types <- schema_json_schema__parse_types(items, "$")
+    list(type = item_types[[1L]])
+}
+
+schema_json_schema__atomic_stubs_compatible <- function(a, b) {
+    ta <- a[["type"]]
+    tb <- b[["type"]]
+    identical(ta, tb) || all(c(ta, tb) %in% c("integer", "number"))
+}
+
+schema_json_schema__allof_atomic_stub <- function(raw_branches, ctx) {
+    if (!identical(ctx$representation, "r")) {
+        return(NULL)
+    }
+    found <- NULL
+    for (br in raw_branches) {
+        stub <- schema_json_schema__atomic_item_stub(br, ctx)
+        if (!is.null(stub)) {
+            if (is.null(found)) {
+                found <- stub
+            } else if (identical(found[["type"]], "number") && identical(stub[["type"]], "integer")) {
+                found <- stub
+            }
+        }
+    }
+    found
+}
+
+schema_json_schema__import_array <- function(
+    x,
+    path,
+    ctx,
+    null_ok = FALSE,
+    desc = NULL,
+    ext = NULL,
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
+) {
+    min_items <- if ("minItems" %in% names(x)) {
+        schema_json_schema__assert_nonneg_int(x[["minItems"]], "minItems", path)
+    } else {
+        NULL
+    }
+    max_items <- if ("maxItems" %in% names(x)) {
+        schema_json_schema__assert_nonneg_int(x[["maxItems"]], "maxItems", path)
+    } else {
+        NULL
+    }
+    unique_items <- if ("uniqueItems" %in% names(x)) {
+        schema_json_schema__assert_flag(x[["uniqueItems"]], "uniqueItems", path)
+    } else {
+        FALSE
+    }
+    bounds <- list(min = min_items, max = max_items, unique = unique_items)
+
+    if (identical(ctx$representation, "r") && (is.null(ext) || !"check" %in% names(ext))) {
+        if (!is.null(enclosing_items)) {
+            if ("prefixItems" %in% names(x)) {
+                if (isTRUE(enclosing_conjunctive)) {
+                    schema_json_schema__error(
+                        path,
+                        "`prefixItems` cannot be combined with an enclosing homogeneous scalar array in `representation = \"r\"`; use `representation = \"json\"` instead."
+                    )
+                }
+            } else if (!"items" %in% names(x)) {
+                x_with_items <- c(x, list(items = enclosing_items))
+                atomic_node <- schema_json_schema__try_atomic_array(
+                    x = x_with_items,
+                    path = path,
+                    ctx = ctx,
+                    bounds = bounds,
+                    null_ok = null_ok,
+                    desc = desc
+                )
+                if (!is.null(atomic_node)) {
+                    return(atomic_node)
+                }
+            } else {
+                atomic_node <- schema_json_schema__try_atomic_array(
+                    x = x,
+                    path = path,
+                    ctx = ctx,
+                    bounds = bounds,
+                    null_ok = null_ok,
+                    desc = desc
+                )
+                if (isTRUE(enclosing_conjunctive)) {
+                    if (is.null(atomic_node)) {
+                        schema_json_schema__error(
+                            path,
+                            "Non-atomic `items` cannot be combined with an enclosing homogeneous scalar array in `representation = \"r\"`; use `representation = \"json\"` instead."
+                        )
+                    }
+                    branch_stub <- schema_json_schema__atomic_item_stub(x, ctx)
+                    if (!is.null(branch_stub) && !schema_json_schema__atomic_stubs_compatible(enclosing_items, branch_stub)) {
+                        schema_json_schema__error(
+                            path,
+                            sprintf(
+                                "Array `items` of type '%s' conflicts with enclosing homogeneous scalar array of type '%s'.",
+                                branch_stub[["type"]],
+                                enclosing_items[["type"]]
+                            )
+                        )
+                    }
+                    return(atomic_node)
+                }
+                if (!is.null(atomic_node)) {
+                    return(atomic_node)
+                }
+            }
+        } else {
+            atomic_node <- schema_json_schema__try_atomic_array(
+                x = x,
+                path = path,
+                ctx = ctx,
+                bounds = bounds,
+                null_ok = null_ok,
+                desc = desc
+            )
+            if (!is.null(atomic_node)) {
+                return(atomic_node)
+            }
+        }
+    }
+
+    if (isTRUE(unique_items)) {
+        schema_json_schema__error(
+            path,
+            "`uniqueItems: true` is not supported on non-atomic list arrays."
+        )
+    }
+
+    positions <- list()
+    if ("prefixItems" %in% names(x)) {
+        raw_prefix <- schema_json_schema__extract_array(x[["prefixItems"]], "prefixItems", path)
+        if (!length(raw_prefix)) {
+            schema_json_schema__error(path, "Keyword `prefixItems` must be a non-empty array.")
+        }
+        positions <- lapply(seq_along(raw_prefix), function(i) {
+            schema_json_schema__import_node(
+                raw_prefix[[i]],
+                path = sprintf("%s$prefixItems[%d]", path, i),
+                ctx = ctx,
+                root = FALSE
+            )
+        })
+    }
+
+    rest <- NULL
+    if ("items" %in% names(x)) {
+        raw_items <- x[["items"]]
+        if (checkmate::test_flag(raw_items)) {
+            if (isTRUE(raw_items)) {
+                schema_json_schema__error(path, "Boolean schema `items: true` is not supported.")
+            }
+            if (!length(positions)) {
+                schema_json_schema__error(
+                    path,
+                    "Boolean schema `items: false` is only supported together with `prefixItems`."
+                )
+            }
+            n_pos <- length(positions)
+            max_items <- if (is.null(max_items)) n_pos else min(max_items, n_pos)
+        } else if (is.list(raw_items)) {
+            rest <- schema_json_schema__import_node(
+                raw_items,
+                path = paste0(path, "$items"),
+                ctx = ctx,
+                root = FALSE
+            )
+        } else {
+            schema_json_schema__error(
+                path,
+                "Keyword `items` must be a schema object (or `false` when combined with `prefixItems`)."
+            )
+        }
+    }
+
+    value_args <- list()
+    if (!is.null(min_items)) value_args$min.len <- min_items
+    if (!is.null(max_items)) value_args$max.len <- max_items
+
+    value <- SchemaRuleCheck(kind = "list", args = value_args)
+    name_rule <- SchemaRuleNames(args = list(type = "unnamed"))
+
+    if (ctx$extensions && !is.null(ext)) {
+        if ("check" %in% names(ext)) {
+            value <- schema_json_schema__decode_ext_check(ext[["check"]], path)
+        }
+        if ("keys" %in% names(ext)) {
+            name_rule <- schema_json_schema__decode_ext_keys(ext[["keys"]], path)
+        }
+    }
+
+    container <- SchemaNodeContainerCmpt(
+        value = value,
+        name = name_rule,
+        exact = list(),
+        patterns = list(),
+        positions = positions,
+        rest = rest,
+        desc = if (isTRUE(null_ok)) NULL else desc
+    )
+
+    if (isTRUE(null_ok)) {
+        return(SchemaNodeAnyCmpt(
+            branches = list(container, schema_json_schema__import_null()),
+            desc = desc
+        ))
+    }
+
+    container
+}
+
+schema_json_schema__import_with_ext_check <- function(x, ext, path, ctx, desc) {
+    value <- schema_json_schema__decode_ext_check(ext[["check"]], path)
+    kind <- value@kind
+
+    if (!schema_spec__kind_is_container(kind)) {
+        name_rule <- if ("keys" %in% names(ext)) {
+            schema_json_schema__decode_ext_keys(ext[["keys"]], path)
+        } else {
+            NULL
+        }
+        return(SchemaNodeLeaf(value = value, name = name_rule, desc = desc))
+    }
+
+    source_node <- x
+    if (
+        "anyOf" %in% names(x) &&
+            !any(c(SCHEMA_JSON_SCHEMA_OBJECT_KEYWORDS, SCHEMA_JSON_SCHEMA_ARRAY_KEYWORDS) %in% names(x))
+    ) {
+        branches <- schema_json_schema__extract_array(x[["anyOf"]], "anyOf", path)
+        if (length(branches) == 2L && is.list(branches[[1L]]) && is.list(branches[[2L]]) && identical(branches[[2L]][["type"]], "null")) {
+            source_node <- branches[[1L]]
+            schema_json_schema__assert_schema_object(source_node, paste0(path, "$anyOf[1]"))
+            schema_json_schema__validate_keywords(source_node, paste0(path, "$anyOf[1]"), root = FALSE)
+        }
+    }
+
+    src_types <- schema_json_schema__parse_types(source_node, path)
+    is_unnamed <- ("keys" %in% names(ext) && is.list(ext[["keys"]]) && identical(ext[["keys"]][["type"]], "unnamed")) ||
+        identical(src_types, "array") ||
+        any(SCHEMA_JSON_SCHEMA_ARRAY_KEYWORDS %in% names(source_node))
+
+    if (is_unnamed) {
+        return(schema_json_schema__import_array(
+            x = source_node,
+            path = path,
+            ctx = ctx,
+            null_ok = FALSE,
+            desc = desc,
+            ext = ext
+        ))
+    }
+
+    if (
+        identical(src_types, c("object", "array")) ||
+            identical(src_types, c("object", "array", "null")) ||
+            (!length(src_types) && !any(SCHEMA_JSON_SCHEMA_OBJECT_KEYWORDS %in% names(source_node)))
+    ) {
+        name_rule <- if ("keys" %in% names(ext)) {
+            schema_json_schema__decode_ext_keys(ext[["keys"]], path)
+        } else {
+            NULL
+        }
+        return(SchemaNodeContainerCmpt(
+            value = value,
+            name = name_rule,
+            exact = list(),
+            patterns = list(),
+            positions = list(),
+            rest = NULL,
+            desc = desc
+        ))
+    }
+
+    schema_json_schema__import_object(x = source_node, path = path, ctx = ctx, desc = desc, ext = ext)
+}
+
+schema_json_schema__filter_for_type <- function(x, single_type) {
+    keep <- switch(
+        single_type,
+        string = c("type", SCHEMA_JSON_SCHEMA_STRING_KEYWORDS),
+        number = c("type", SCHEMA_JSON_SCHEMA_NUMBER_KEYWORDS),
+        integer = c("type", SCHEMA_JSON_SCHEMA_NUMBER_KEYWORDS),
+        boolean = "type",
+        null = "type",
+        object = c("type", SCHEMA_JSON_SCHEMA_OBJECT_KEYWORDS),
+        array = c("type", SCHEMA_JSON_SCHEMA_ARRAY_KEYWORDS),
+        "type"
+    )
+    out <- x[intersect(names(x), keep)]
+    out[["type"]] <- single_type
+    out
+}
+
+schema_json_schema__check_type_keyword_compat <- function(nms, types, path) {
+    checks <- list(
+        list(kw = SCHEMA_JSON_SCHEMA_STRING_KEYWORDS, req = "string", label = "String", msg = "\"string\""),
+        list(kw = SCHEMA_JSON_SCHEMA_NUMBER_KEYWORDS, req = c("number", "integer"), label = "Numeric", msg = "\"number\" or \"integer\""),
+        list(kw = SCHEMA_JSON_SCHEMA_OBJECT_KEYWORDS, req = "object", label = "Object", msg = "\"object\""),
+        list(kw = SCHEMA_JSON_SCHEMA_ARRAY_KEYWORDS, req = "array", label = "Array", msg = "\"array\"")
+    )
+    for (chk in checks) {
+        hits <- intersect(nms, chk$kw)
+        if (length(hits) && !any(chk$req %in% types)) {
+            schema_json_schema__error(
+                path,
+                sprintf("%s keyword(s) %s require `type` to include %s.", chk$label, paste0("`", hits, "`", collapse = ", "), chk$msg)
+            )
+        }
+    }
+    invisible(TRUE)
+}
+
+schema_json_schema__import_typed <- function(
+    x,
+    types,
+    path,
+    ctx,
+    desc = NULL,
+    ext = NULL,
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
+) {
+    nms <- names(x)
+    schema_json_schema__check_type_keyword_compat(nms, types, path)
+
+    null_ok <- length(types) == 2L && "null" %in% types
+    if (length(types) == 1L || null_ok) {
+        primary <- if (null_ok) setdiff(types, "null")[[1L]] else types[[1L]]
+        if (identical(primary, "object") && null_ok) {
+            return(SchemaNodeAnyCmpt(
+                branches = list(
+                    schema_json_schema__import_object(x, path = path, ctx = ctx, desc = NULL, ext = ext),
+                    schema_json_schema__import_null()
+                ),
+                desc = desc
+            ))
+        }
+        return(switch(
+            primary,
+            string = schema_json_schema__import_string(x, path, null_ok = null_ok, desc = desc),
+            number = schema_json_schema__import_number(x, "number", path, null_ok = null_ok, desc = desc),
+            integer = schema_json_schema__import_number(x, "int", path, null_ok = null_ok, desc = desc),
+            boolean = schema_json_schema__import_boolean(null_ok = null_ok, desc = desc),
+            null = schema_json_schema__import_null(desc = desc),
+            object = schema_json_schema__import_object(x, path = path, ctx = ctx, desc = desc, ext = ext),
+            array = schema_json_schema__import_array(
+                x,
+                path = path,
+                ctx = ctx,
+                null_ok = null_ok,
+                desc = desc,
+                ext = ext,
+                enclosing_items = enclosing_items,
+                enclosing_conjunctive = enclosing_conjunctive
+            )
+        ))
+    }
+
+    branches <- lapply(types, function(single_t) {
+        sub_x <- schema_json_schema__filter_for_type(x, single_t)
+        schema_json_schema__import_typed(
+            x = sub_x,
+            types = single_t,
+            path = path,
+            ctx = ctx,
+            desc = NULL,
+            ext = NULL,
+            enclosing_items = if (identical(single_t, "array")) enclosing_items else NULL,
+            enclosing_conjunctive = if (identical(single_t, "array")) enclosing_conjunctive else FALSE
+        )
+    })
+
+    SchemaNodeAnyCmpt(branches = branches, desc = desc)
+}
+
+schema_json_schema__import_combinator_branches <- function(
+    x,
+    keyword,
+    path,
+    ctx,
+    enclosing_type,
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
+) {
+    raw_branches <- schema_json_schema__extract_array(x[[keyword]], keyword, path)
+    if (!length(raw_branches)) {
+        schema_json_schema__error(path, sprintf("Keyword `%s` must be a non-empty array.", keyword))
+    }
+    branch_items <- enclosing_items
+    if (identical(keyword, "allOf") && is.null(branch_items)) {
+        branch_items <- schema_json_schema__allof_atomic_stub(raw_branches, ctx)
+    }
+    lapply(seq_along(raw_branches), function(i) {
+        schema_json_schema__import_node(
+            raw_branches[[i]],
+            path = sprintf("%s$%s[%d]", path, keyword, i),
+            ctx = ctx,
+            root = FALSE,
+            enclosing_type = enclosing_type,
+            enclosing_items = branch_items,
+            enclosing_conjunctive = enclosing_conjunctive
+        )
+    })
+}
+
+schema_json_schema__import_node <- function(
+    x,
+    path,
+    ctx,
+    root = FALSE,
+    enclosing_type = NULL,
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
+) {
+    schema_json_schema__assert_schema_object(x, path)
+    schema_json_schema__validate_keywords(x, path, root = root)
+
+    desc <- schema_json_schema__extract_desc(x, path)
+    ext <- if (ctx$extensions && "x-schemate" %in% names(x)) {
+        schema_json_schema__validate_ext(x[["x-schemate"]], path, root = root)
+    } else {
+        NULL
+    }
+
+    if (!is.null(ext) && "check" %in% names(ext)) {
+        return(schema_json_schema__import_with_ext_check(
+            x = x,
+            ext = ext,
+            path = path,
+            ctx = ctx,
+            desc = desc
+        ))
+    }
+
+    nms <- setdiff(names(x), c("$schema", "$defs", "description", "x-schemate", SCHEMA_JSON_SCHEMA_ANNOTATIONS))
+
+    if (!length(nms)) {
+        name_rule <- if (ctx$extensions && !is.null(ext) && "keys" %in% names(ext)) {
+            schema_json_schema__decode_ext_keys(ext[["keys"]], path)
+        } else {
+            NULL
+        }
+        return(SchemaNodeLeaf(
+            value = SchemaRuleCheck(kind = "vector", args = list(null.ok = TRUE)),
+            name = name_rule,
+            desc = desc
+        ))
+    }
+
+    if ("$ref" %in% nms) {
+        sibling_kw <- setdiff(nms, "$ref")
+        if (length(sibling_kw)) {
+            schema_json_schema__error(
+                path,
+                sprintf(
+                    "`$ref` cannot be combined with sibling validation keyword(s): %s. Wrap in `allOf` instead.",
+                    paste0("`", sibling_kw, "`", collapse = ", ")
+                )
+            )
+        }
+        ref <- schema_json_schema__parse_ref(x[["$ref"]], path, defs = ctx$defs)
+        return(SchemaNodeRef(ref = ref, desc = desc))
+    }
+
+    types <- schema_json_schema__parse_types(x, path)
+
+    type_specific_kw <- intersect(
+        nms,
+        c(
+            SCHEMA_JSON_SCHEMA_STRING_KEYWORDS,
+            SCHEMA_JSON_SCHEMA_NUMBER_KEYWORDS,
+            SCHEMA_JSON_SCHEMA_OBJECT_KEYWORDS,
+            SCHEMA_JSON_SCHEMA_ARRAY_KEYWORDS
+        )
+    )
+
+    if (is.null(types) && length(type_specific_kw)) {
+        if (!is.null(enclosing_type)) {
+            types <- enclosing_type
+        } else {
+            schema_json_schema__error(
+                path,
+                sprintf(
+                    "Type-specific keyword(s) %s require an explicit `type`.",
+                    paste0("`", type_specific_kw, "`", collapse = ", ")
+                )
+            )
+        }
+    }
+
+    # Propagate atomic array items context from outer `items` or `allOf` sibling branches
+    node_items <- enclosing_items
+    node_conjunctive <- enclosing_conjunctive
+    if (is.null(node_items) && identical(types, "array") && "items" %in% nms) {
+        node_items <- schema_json_schema__atomic_item_stub(x, ctx)
+    }
+    if (is.null(node_items) && "allOf" %in% nms && (is.null(types) || identical(types, "array"))) {
+        raw_allof <- tryCatch(schema_json_schema__extract_array(x[["allOf"]], "allOf", path), error = function(e) NULL)
+        if (!is.null(raw_allof)) {
+            allof_stub <- schema_json_schema__allof_atomic_stub(raw_allof, ctx)
+            if (!is.null(allof_stub)) {
+                node_items <- allof_stub
+                node_conjunctive <- TRUE
+            }
+        }
+    }
+
+    has_const <- "const" %in% nms
+    has_enum <- "enum" %in% nms
+    has_combinators <- any(SCHEMA_JSON_SCHEMA_COMBINATOR_KEYWORDS %in% nms)
+    base_only <- !has_combinators
+
+    components <- list()
+
+    if (has_const || has_enum || !is.null(types)) {
+        if (has_const) {
+            components[[length(components) + 1L]] <- schema_json_schema__import_const(
+                x,
+                types,
+                path,
+                desc = if (base_only && !has_enum && !length(type_specific_kw)) desc else NULL
+            )
+        }
+        if (has_enum) {
+            components[[length(components) + 1L]] <- schema_json_schema__import_enum(
+                x,
+                types,
+                path,
+                desc = if (base_only && !has_const && !length(type_specific_kw)) desc else NULL
+            )
+        }
+        if ((!has_const && !has_enum) || length(type_specific_kw)) {
+            components[[length(components) + 1L]] <- schema_json_schema__import_typed(
+                x,
+                types = types,
+                path = path,
+                ctx = ctx,
+                desc = if (base_only && !has_const && !has_enum) desc else NULL,
+                ext = ext,
+                enclosing_items = node_items,
+                enclosing_conjunctive = node_conjunctive
+            )
+        }
+    }
+
+    child_enclosing_type <- if (!is.null(types) && length(types) == 1L) types else enclosing_type
+
+    if ("allOf" %in% nms) {
+        branches <- schema_json_schema__import_combinator_branches(
+            x,
+            "allOf",
+            path,
+            ctx,
+            child_enclosing_type,
+            enclosing_items = node_items,
+            enclosing_conjunctive = TRUE
+        )
+        if (!length(components) && !any(c("anyOf", "oneOf", "not") %in% nms)) {
+            return(SchemaNodeAllCmpt(branches = branches, desc = desc))
+        }
+        components <- c(components, branches)
+    }
+
+    if ("anyOf" %in% nms) {
+        branches <- schema_json_schema__import_combinator_branches(
+            x,
+            "anyOf",
+            path,
+            ctx,
+            child_enclosing_type,
+            enclosing_items = node_items,
+            enclosing_conjunctive = FALSE
+        )
+        components[[length(components) + 1L]] <- SchemaNodeAnyCmpt(branches = branches)
+    }
+
+    if ("oneOf" %in% nms) {
+        branches <- schema_json_schema__import_combinator_branches(
+            x,
+            "oneOf",
+            path,
+            ctx,
+            child_enclosing_type,
+            enclosing_items = node_items,
+            enclosing_conjunctive = FALSE
+        )
+        components[[length(components) + 1L]] <- SchemaNodeOneCmpt(branches = branches)
+    }
+
+    if ("not" %in% nms) {
+        branch <- schema_json_schema__import_node(
+            x[["not"]],
+            path = paste0(path, "$not"),
+            ctx = ctx,
+            root = FALSE,
+            enclosing_type = child_enclosing_type,
+            enclosing_items = node_items,
+            enclosing_conjunctive = FALSE
+        )
+        components[[length(components) + 1L]] <- SchemaNodeNotCmpt(branch = branch)
+    }
+
+    if (length(components) == 1L) {
+        node <- components[[1L]]
+        if (!is.null(desc) && is.null(node@desc)) {
+            node <- S7::set_props(node, desc = desc)
+        }
+        if (ctx$extensions && !is.null(ext) && "keys" %in% names(ext) && S7::S7_inherits(node, SchemaNodeLeaf)) {
+            node <- S7::set_props(node, name = schema_json_schema__decode_ext_keys(ext[["keys"]], path))
+        }
+        return(node)
+    }
+
+    SchemaNodeAllCmpt(branches = components, desc = desc)
+}
+
+#' Import a JSON Schema (Draft 2020-12) document
+#'
+#' `from_json_schema()` converts a parsed JSON Schema (Draft 2020-12) R list
+#' into a `SchemaDoc`. It accepts both lists parsed with
+#' `jsonlite::fromJSON(..., simplifyVector = FALSE)` and hand-authored R lists.
+#'
+#' Unsupported Draft 2020-12 keywords (such as `format`, `if`/`then`/`else`,
+#' `dependentRequired`, `unevaluatedProperties`, `contains`, `propertyNames`,
+#' `multipleOf`, `exclusiveMinimum`, `exclusiveMaximum`, remote `$ref`, or
+#' boolean schemas at node positions) raise an error rather than being silently
+#' ignored. Pure documentation annotations (`title`, `$id`, `$comment`,
+#' `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`) are accepted
+#' and ignored during validation, while `description` maps to node `desc`.
+#'
+#' @param x A parsed JSON Schema R list.
+#' @param representation How JSON arrays are mapped into `schemate` checks:
+#'   `"r"` (default) maps homogeneous scalar arrays to R atomic vector checks
+#'   (`character`, `numeric`, `integerish`, `logical`, `subset`) and complex or
+#'   tuple arrays to unnamed `list` containers; `"json"` maps all JSON arrays
+#'   to unnamed `list` containers.
+#' @param extensions Whether to honor `x-schemate` extension metadata when
+#'   present (`TRUE`, default) for lossless round-tripping, or ignore
+#'   `x-schemate` and import pure Draft 2020-12 semantics only (`FALSE`).
+#' @param path Optional source path stored as runtime metadata on the returned
+#'   `SchemaDoc`.
+#'
+#' @return A `SchemaDoc`.
+#'
+#' @examples
+#' js <- list(
+#'     `$schema` = "https://json-schema.org/draft/2020-12/schema",
+#'     type = "object",
+#'     required = c("id"),
+#'     properties = list(
+#'         id = list(type = "integer", minimum = 1L),
+#'         tags = list(type = "array", items = list(type = "string"))
+#'     ),
+#'     additionalProperties = FALSE
+#' )
+#'
+#' doc <- from_json_schema(js)
+#' schema_validate(doc, list(id = 1L, tags = c("a", "b")), mode = "test")
+#'
+#' @export
+from_json_schema <- function(x, representation = c("r", "json"), extensions = TRUE, path = NULL) {
+    representation <- checkmate::matchArg(representation, c("r", "json"))
+    checkmate::assert_flag(extensions)
+    checkmate::assert_string(path, min.chars = 1L, null.ok = TRUE)
+
+    schema_json_schema__assert_schema_object(x, "$")
+    schema_json_schema__validate_keywords(x, "$", root = TRUE)
+
+    if ("$schema" %in% names(x)) {
+        schema_json_schema__assert_draft_2020_12(x[["$schema"]], "$")
+    }
+
+    version <- NULL
+    if (extensions && "x-schemate" %in% names(x)) {
+        root_ext <- schema_json_schema__validate_ext(x[["x-schemate"]], "$", root = TRUE)
+        if ("version" %in% names(root_ext) && !is.null(root_ext[["version"]])) {
+            version <- schema_json_schema__assert_string(root_ext[["version"]], "x-schemate$version", "$")
+            if (!nzchar(version)) {
+                schema_json_schema__error("$", "`x-schemate$version` must be a non-empty string.")
+            }
+        }
+    }
+
+    defs <- stats::setNames(list(), character())
+    def_names <- character()
+    if ("$defs" %in% names(x)) {
+        raw_defs <- x[["$defs"]]
+        schema_json_schema__assert_named_map(raw_defs, "$defs", "$`$defs`")
+        def_names <- schema_utils__coalesce(names(raw_defs), character())
+        if (any(grepl("/", def_names, fixed = TRUE))) {
+            bad <- def_names[grepl("/", def_names, fixed = TRUE)][[1L]]
+            schema_json_schema__error(
+                "$`$defs`",
+                sprintf("`$defs` name '%s' must not contain '/' because `SchemaDoc` forbids '/' in definition names.", bad)
+            )
+        }
+    }
+
+    ctx <- schema_json_schema__import_ctx(
+        defs = def_names,
+        representation = representation,
+        extensions = extensions
+    )
+
+    if (length(def_names)) {
+        raw_defs <- x[["$defs"]]
+        defs <- stats::setNames(
+            lapply(def_names, function(nm) {
+                schema_json_schema__import_node(
+                    raw_defs[[nm]],
+                    path = sprintf("$`$defs`[['%s']]", nm),
+                    ctx = ctx,
+                    root = FALSE
+                )
+            }),
+            def_names
+        )
+    }
+
+    root_node <- schema_json_schema__import_node(
+        x = x,
+        path = "$",
+        ctx = ctx,
+        root = TRUE
+    )
+
+    SchemaDoc(
+        version = version,
+        path = path,
+        root = root_node,
+        defs = defs
+    )
+}
+# }}}
+
+# vim: fdm=marker :
