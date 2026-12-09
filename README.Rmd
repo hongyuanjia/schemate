@@ -164,6 +164,13 @@ system.file("extdata", "person-schema.json", package = "schemate")
 without adding any runtime dependencies beyond `checkmate` and `S7` (plus
 optional `jsonlite` for JSON text/file IO).
 
+`schemate` does **not** aim to support arbitrary JSON Schema documents or act as
+a fully JSON Schema-compliant validator; its primary goal is bidirectional
+export and re-import of `schemate`'s own DSL as Draft 2020-12 JSON Schema
+(unsupported keywords error loudly — use
+[`jsonvalidate`](https://docs.ropensci.org/jsonvalidate/) when full JSON Schema
+compliance is required).
+
 `schema_read()` auto-detects Draft 2020-12 schemas by default (`format = "auto"`),
 and `schema_write(..., format = "json_schema")` exports any `SchemaDoc`,
 `SchemaFlat`, or `SchemaNode`:

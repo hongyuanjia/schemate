@@ -19,7 +19,10 @@ You can import Draft 2020-12 schemas with `from_json_schema()`, export
 `SchemaDoc`, `SchemaFlat`, or `SchemaNode` objects with `to_json_schema()`, and
 read or write JSON files with `schema_read()` and `schema_write()`.
 
-All validation still compiles to `checkmate::check_*()` calls through
+The primary goal is bidirectional export and re-import of `schemate`'s own DSL
+as Draft 2020-12 JSON Schema — `schemate` does **not** aim to support arbitrary
+JSON Schema documents or serve as a general-purpose, fully compliant JSON Schema
+validator. All validation still compiles to `checkmate::check_*()` calls through
 `SchemaFlat`, with zero extra runtime dependencies beyond `checkmate` and `S7`
 (plus the suggested package `jsonlite` when reading or writing JSON text/files).
 
@@ -191,11 +194,23 @@ and `extensions = FALSE`:
   `from_json_schema()` restores the original `SchemaDoc` losslessly.
 - **Strict standard mode (`extensions = FALSE`)**:
   - On export, `to_json_schema(..., extensions = FALSE)` forbids `x-schemate`
-    and errors loudly with the node path whenever a node has R-only kinds or
-    non-JSON-Schema validation semantics (such as `data_frame`, `factor`,
-    `ignore.case = TRUE`, `keys$identical.to`, bare `list`, or atomic vectors
-    allowing `NA`). Semantically equivalent `groups` expansion and non-validating
-    root `version` metadata are allowed cleanly.
+    and errors loudly with the node path whenever a node cannot be faithfully
+    represented in pure Draft 2020-12: R-only kinds (`data_frame`, `data_table`,
+    `tibble`, `factor`, `date`, `posixct`, `r6`, `function`, etc.), non-JSON
+    `checkmate` arguments (`ignore.case = TRUE`, `fixed`, `sorted = TRUE`,
+    `na.ok = TRUE`, `list(any.missing = FALSE)`, `keys$identical.to`,
+    `keys$permutation.of`, `keys$disjunct.from`, `keys$type = "strict"`/`"unique"`,
+    leaf `keys`), atomic vectors allowing `NA` (omitted or `any.missing = TRUE`),
+    unbounded or single-bounded `number`/`numeric` without `finite = TRUE`,
+    strict `integer`/`double` storage kinds, bare `list`, unnamed
+    homogeneous-scalar `list` or non-string `subset` under
+    `representation = "r"`, atomic vectors under `representation = "json"`,
+    keyed containers with `keys = NULL`, named containers with `null.ok = TRUE`
+    and non-NULL `keys`, `keys$subset.of` not matching declared `fields` (or
+    combined with `patterns`/`rest`), `fields` overlapping `patterns`, empty /
+    `NA` / non-finite `choices`, and contradictory length or character bounds
+    (such as `len = 2, min.len = 3`). Semantically equivalent `groups` expansion
+    and non-validating root `version` metadata are allowed cleanly.
   - On import, `from_json_schema(..., extensions = FALSE)` ignores any
     `x-schemate` metadata and compiles pure Draft 2020-12 semantics only.
 
@@ -270,6 +285,25 @@ schema path and offending keyword on unsupported constructs:
 If your workflow relies on full Draft 2020-12 evaluation (such as conditional
 `if`/`then`/`else` or `unevaluatedProperties`), use
 [`jsonvalidate`](https://docs.ropensci.org/jsonvalidate/).
+
+## Practical Limitations And Caveats
+
+Keep three R/JSON interoperability details in mind when validating R objects
+against imported JSON Schemas:
+
+1. **Empty JSON objects `{}` in R**: `type: "object"` compiles to
+   `keys = list(type = "named")`. A plain R `list()` is unnamed
+   (`names(list())` is `NULL`) and fails `keys$type = "named"`; construct an
+   empty named object with `stats::setNames(list(), character())` (matching what
+   `jsonlite::fromJSON("{}")` returns).
+2. **Single-element arrays vs scalars in `"r"` mode**:
+   `jsonlite::fromJSON(..., simplifyVector = TRUE)` parses both `["a"]` and
+   `"a"` as `character(1)`. When single-element arrays must be distinguished from
+   scalars, parse inputs with `simplifyVector = FALSE` and import the schema
+   with `representation = "json"`.
+3. **Regular expression engines**: Draft 2020-12 specifies ECMA-262 regular
+   expressions, whereas `schemate` evaluates `pattern` and `patternProperties`
+   using R's regex engine (`grepl()` / `checkmate`).
 
 ## Standalone Bundle And Pruning
 
