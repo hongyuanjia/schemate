@@ -1315,3 +1315,154 @@ test_that("POSIXct bounds preserve exact sub-second timestamps and tzone across 
         mode = "test"
     ))
 })
+
+test_that("overlapping properties and patternProperties are rejected or preserved via x-schemate", {
+    skip_if_not_installed("jsonlite")
+
+    expect_error(
+        from_json_schema(list(
+            type = "object",
+            properties = list(
+                id = list(type = "integer"),
+                meta_exact = list(type = "integer")
+            ),
+            patternProperties = list(
+                "^meta_" = list(type = "string")
+            )
+        )),
+        "meta_exact.*\\^meta_|\\^meta_.*meta_exact"
+    )
+
+    disjoint_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        keys = list(type = "named"),
+        fields = list(id = list(check = list(kind = "int"))),
+        patterns = list("^meta_" = list(check = list(kind = "string")))
+    ))
+    disjoint_js <- to_json_schema(disjoint_doc, extensions = FALSE)
+    expect_false(has_x_schemate(disjoint_js))
+    expect_equal(as.list(from_json_schema(disjoint_js)), as.list(disjoint_doc))
+
+    overlap_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        keys = list(type = "named"),
+        fields = list(
+            id = list(check = list(kind = "int")),
+            meta_exact = list(check = list(kind = "int"))
+        ),
+        patterns = list(
+            "^meta_" = list(check = list(kind = "string"))
+        )
+    ))
+
+    expect_error(
+        to_json_schema(overlap_doc, extensions = FALSE),
+        "meta_exact.*\\^meta_|\\^meta_.*meta_exact"
+    )
+
+    overlap_js <- to_json_schema(overlap_doc, extensions = TRUE)
+    expect_true(has_x_schemate(overlap_js))
+    expect_true(isTRUE(overlap_js[["x-schemate"]]$pattern_overlap))
+
+    rt_overlap <- from_json_schema(overlap_js, extensions = TRUE)
+    expect_equal(as.list(rt_overlap), as.list(overlap_doc))
+    expect_true(schema_validate(rt_overlap, list(id = 1L, meta_exact = 2L, meta_other = "ok"), mode = "test"))
+    expect_false(schema_validate(rt_overlap, list(id = 1L, meta_exact = "bad", meta_other = "ok"), mode = "test"))
+    expect_false(schema_validate(rt_overlap, list(id = 1L, meta_exact = 2L, meta_other = 99L), mode = "test"))
+
+    tmp <- tempfile(fileext = ".json")
+    on.exit(unlink(tmp), add = TRUE)
+    schema_write(overlap_doc, tmp, format = "json_schema")
+    expect_equal(as.list(schema_read(tmp)), as.list(overlap_doc))
+
+    expect_error(
+        from_json_schema(overlap_js, extensions = FALSE),
+        "meta_exact.*\\^meta_|\\^meta_.*meta_exact"
+    )
+})
+
+test_that("representation = 'r' propagates atomic array items across combinators and rejects conflicts", {
+    split_outer <- from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            allOf = list(
+                list(minItems = 1L),
+                list(maxItems = 3L),
+                list(uniqueItems = TRUE)
+            )
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(split_outer, c("a", "b"), mode = "test"))
+    expect_false(schema_validate(split_outer, character(), mode = "test"))
+    expect_false(schema_validate(split_outer, c("a", "b", "c", "d"), mode = "test"))
+    expect_false(schema_validate(split_outer, c("a", "a"), mode = "test"))
+    expect_false(schema_validate(split_outer, c(1L, 2L), mode = "test"))
+
+    split_siblings <- from_json_schema(
+        list(
+            type = "array",
+            allOf = list(
+                list(items = list(type = "integer")),
+                list(minItems = 1L, maxItems = 2L)
+            )
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(split_siblings, c(1L, 2L), mode = "test"))
+    expect_false(schema_validate(split_siblings, integer(), mode = "test"))
+    expect_false(schema_validate(split_siblings, c(1L, 2L, 3L), mode = "test"))
+    expect_false(schema_validate(split_siblings, c("a"), mode = "test"))
+
+    split_any <- from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            anyOf = list(
+                list(minItems = 2L),
+                list(maxItems = 0L)
+            )
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(split_any, c("a", "b"), mode = "test"))
+    expect_true(schema_validate(split_any, character(), mode = "test"))
+    expect_false(schema_validate(split_any, "a", mode = "test"))
+
+    split_not <- from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            not = list(maxItems = 0L)
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(split_not, c("a"), mode = "test"))
+    expect_false(schema_validate(split_not, character(), mode = "test"))
+
+    expect_error(from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            allOf = list(list(prefixItems = list(list(type = "string"))))
+        ),
+        representation = "r"
+    ))
+    expect_error(from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            allOf = list(list(items = list(type = "object")))
+        ),
+        representation = "r"
+    ))
+    expect_error(from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            allOf = list(list(items = list(type = "integer")))
+        ),
+        representation = "r"
+    ))
+})

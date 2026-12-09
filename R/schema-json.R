@@ -1,5 +1,6 @@
 #' @include schema-doc.R
 #' @include schema-json-schema.R
+#' @include schema-json-schema-export.R
 schema_json__read_json <- function(txt, simplifyVector = TRUE) {
     schema_utils__require_namespace("jsonlite", "read schema JSON")
     jsonlite::fromJSON(
@@ -10,21 +11,34 @@ schema_json__read_json <- function(txt, simplifyVector = TRUE) {
     )
 }
 
-schema_json__read_source <- function(txt) {
+schema_json__source_kind <- function(txt) {
     if (inherits(txt, "connection")) {
-        return(paste(readLines(txt, warn = FALSE), collapse = "\n"))
+        return("connection")
     }
     if (checkmate::test_string(txt) && !jsonlite::validate(txt)) {
         if (grepl("^https?://", txt, useBytes = TRUE)) {
-            con <- url(txt, open = "r", encoding = "UTF-8")
-            on.exit(close(con), add = TRUE)
-            return(paste(readLines(con, warn = FALSE), collapse = "\n"))
+            return("url")
         }
         if (file.exists(txt)) {
-            con <- file(txt, open = "r", encoding = "UTF-8")
-            on.exit(close(con), add = TRUE)
-            return(paste(readLines(con, warn = FALSE), collapse = "\n"))
+            return("file")
         }
+    }
+    "text"
+}
+
+schema_json__read_source <- function(txt, kind = schema_json__source_kind(txt)) {
+    if (identical(kind, "connection")) {
+        return(paste(readLines(txt, warn = FALSE), collapse = "\n"))
+    }
+    if (identical(kind, "url")) {
+        con <- url(txt, open = "r", encoding = "UTF-8")
+        on.exit(close(con), add = TRUE)
+        return(paste(readLines(con, warn = FALSE), collapse = "\n"))
+    }
+    if (identical(kind, "file")) {
+        con <- file(txt, open = "r", encoding = "UTF-8")
+        on.exit(close(con), add = TRUE)
+        return(paste(readLines(con, warn = FALSE), collapse = "\n"))
     }
     txt
 }
@@ -115,17 +129,13 @@ schema_read <- function(txt, format = c("auto", "schemate", "json_schema"), ...)
     format <- checkmate::matchArg(format, c("auto", "schemate", "json_schema"))
     dots <- list(...)
 
-    path <- NULL
-    if (checkmate::test_string(txt) && !jsonlite::validate(txt)) {
-        if (grepl("^https?://", txt, useBytes = TRUE) || file.exists(txt)) {
-            path <- txt
-        }
-    }
+    src_kind <- schema_json__source_kind(txt)
+    path <- if (src_kind %in% c("url", "file")) txt else NULL
 
     raw <- NULL
     source_txt <- txt
     if (identical(format, "auto")) {
-        source_txt <- schema_json__read_source(txt)
+        source_txt <- schema_json__read_source(txt, kind = src_kind)
         raw <- schema_json__read_json(source_txt, simplifyVector = FALSE)
         format <- schema_json_schema__detect_format(raw)
     }

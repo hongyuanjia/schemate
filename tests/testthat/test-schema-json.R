@@ -142,6 +142,29 @@ test_that("schema_read() auto-detects schemate vs JSON Schema and errors on mixe
     doc_con_js <- schema_read(con_js, format = "auto")
     expect_true(schema_validate(doc_con_js, 2L, mode = "test"))
     expect_false(schema_validate(doc_con_js, 0L, mode = "test"))
+
+    # Empty and description-only JSON Schemas route to json_schema under format = "auto"
+    doc_empty <- schema_read("{}", format = "auto")
+    expect_true(schema_validate(doc_empty, "any", mode = "test"))
+    expect_true(schema_validate(doc_empty, 1L, mode = "test"))
+    expect_true(schema_validate(doc_empty, NULL, mode = "test"))
+
+    doc_desc_only <- schema_read('{"description": "any value"}', format = "auto")
+    expect_equal(doc_desc_only@root@desc, "any value")
+    expect_true(schema_validate(doc_desc_only, list(a = 1L), mode = "test"))
+
+    doc_defs_empty <- schema_read('{"$defs": {"a": {}}, "$ref": "#/$defs/a"}', format = "auto")
+    expect_true(schema_validate(doc_defs_empty, "anything", mode = "test"))
+
+    doc_not_empty <- schema_read('{"not": {}}', format = "auto")
+    expect_false(schema_validate(doc_not_empty, "anything", mode = "test"))
+    expect_false(schema_validate(doc_not_empty, NULL, mode = "test"))
+
+    no_schema_path <- tempfile(fileext = ".json")
+    on.exit(unlink(no_schema_path), add = TRUE)
+    schema_write(doc_desc_only, no_schema_path, format = "json_schema", schema = NULL)
+    restored_no_schema <- schema_read(no_schema_path)
+    expect_equal(as.list(restored_no_schema), as.list(doc_desc_only))
 })
 
 test_that("schema_read(format = 'json_schema') preserves mixed-type enum without coercion", {
