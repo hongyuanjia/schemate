@@ -45,7 +45,7 @@ hint. Printing still works through a small base R fallback.
 ## Register S7 classes and methods
 
 Next, create a `.onLoad()` in `zzz.R` that calls
-[`S7::methods_register()`](https://rconsortium.github.io/S7/reference/methods_register.html):
+[`S7::methods_register()`](https://rconsortium.github.io/S7/reference/S7_on_load.html):
 
 ``` r
 

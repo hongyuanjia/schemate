@@ -2,6 +2,20 @@
 
 ## schemate (development version)
 
+### New
+
+- Add bidirectional JSON Schema (Draft 2020-12) import and export via
+  [`from_json_schema()`](https://hongyuanjia.github.io/schemate/dev/reference/from_json_schema.md)
+  and
+  [`to_json_schema()`](https://hongyuanjia.github.io/schemate/dev/reference/to_json_schema.md).
+- Extend
+  [`schema_read()`](https://hongyuanjia.github.io/schemate/dev/reference/schema-json.md)
+  and
+  [`schema_write()`](https://hongyuanjia.github.io/schemate/dev/reference/schema-json.md)
+  with `format` support (`"auto"` / `"schemate"` / `"json_schema"`) for
+  reading and writing both schemate DSL JSON and JSON Schema (Draft
+  2020-12).
+
 ### Improvements
 
 1.  Improve validation diagnostics for `all`, `any`, `one`, and `not`

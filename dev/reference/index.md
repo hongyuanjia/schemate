@@ -14,6 +14,10 @@
 - [`schema_write()`](https://hongyuanjia.github.io/schemate/dev/reference/schema-json.md)
   [`schema_read()`](https://hongyuanjia.github.io/schemate/dev/reference/schema-json.md)
   : Read and write schema JSON
+- [`from_json_schema()`](https://hongyuanjia.github.io/schemate/dev/reference/from_json_schema.md)
+  : Import a JSON Schema (Draft 2020-12) document
+- [`to_json_schema()`](https://hongyuanjia.github.io/schemate/dev/reference/to_json_schema.md)
+  : Export a schemate schema to JSON Schema (Draft 2020-12)
 
 ## Validate
 

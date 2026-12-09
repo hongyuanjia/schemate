@@ -1,12 +1,13 @@
 pandoc: 3.8.3
-pkgdown: 2.2.0
+pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
   api-response: api-response.html
+  json-schema: json-schema.html
   schema-dsl: schema-dsl.html
   schemate: schemate.html
   standalone: standalone.html
-last_built: 2026-06-15T00:42Z
+last_built: 2026-12-09T18:35Z
 urls:
   reference: https://hongyuanjia.github.io/schemate/reference
   article: https://hongyuanjia.github.io/schemate/articles

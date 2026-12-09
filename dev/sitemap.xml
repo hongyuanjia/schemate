@@ -2,12 +2,14 @@
 <url><loc>https://hongyuanjia.github.io/schemate/dev/LICENSE-text.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/articles/api-response.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/articles/index.html</loc></url>
+<url><loc>https://hongyuanjia.github.io/schemate/dev/articles/json-schema.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/articles/schema-dsl.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/articles/schemate.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/articles/standalone.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/authors.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/index.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/news/index.html</loc></url>
+<url><loc>https://hongyuanjia.github.io/schemate/dev/reference/from_json_schema.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/reference/index.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/reference/schema-json.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/reference/schema_add_def.html</loc></url>
@@ -40,5 +42,6 @@
 <url><loc>https://hongyuanjia.github.io/schemate/dev/reference/schema_validate.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/reference/schema_where_path.html</loc></url>
 <url><loc>https://hongyuanjia.github.io/schemate/dev/reference/schemate-package.html</loc></url>
+<url><loc>https://hongyuanjia.github.io/schemate/dev/reference/to_json_schema.html</loc></url>
 </urlset>
 
