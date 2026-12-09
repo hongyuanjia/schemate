@@ -148,36 +148,65 @@ schema_json_schema__is_bounded_number <- function(args) {
     !is.null(args$lower) && is.finite(args$lower) && !is.null(args$upper) && is.finite(args$upper)
 }
 
-schema_json_schema__apply_length_bounds <- function(out, args, min_kw, max_kw, skip_max = FALSE) {
-    if (!is.null(args$len)) {
-        n <- schema_json_schema__to_safe_int(args$len)
-        out[[min_kw]] <- n
-        if (!skip_max) {
-            out[[max_kw]] <- n
+schema_json_schema__resolve_bounds <- function(exact, min_val, max_val, names_label, path, extensions) {
+    mins <- c(exact, min_val)
+    maxs <- c(exact, max_val)
+    eff_min <- if (length(mins)) max(mins) else NULL
+    eff_max <- if (length(maxs)) min(maxs) else NULL
+
+    if (!is.null(eff_min) && !is.null(eff_max) && eff_min > eff_max) {
+        if (!extensions) {
+            schema_json_schema__export_error(
+                path,
+                sprintf(
+                    "Contradictory %s bounds (effective minimum %s > maximum %s) cannot be faithfully exported when `extensions = FALSE`.",
+                    names_label,
+                    eff_min,
+                    eff_max
+                )
+            )
         }
-    } else {
-        if (!is.null(args$min.len)) {
-            out[[min_kw]] <- schema_json_schema__to_safe_int(args$min.len)
-        }
-        if (!is.null(args$max.len) && !skip_max) {
-            out[[max_kw]] <- schema_json_schema__to_safe_int(args$max.len)
-        }
+        return(list(min = NULL, max = NULL))
+    }
+
+    list(
+        min = if (!is.null(eff_min)) schema_json_schema__to_safe_int(eff_min) else NULL,
+        max = if (!is.null(eff_max)) schema_json_schema__to_safe_int(eff_max) else NULL
+    )
+}
+
+schema_json_schema__apply_length_bounds <- function(out, args, min_kw, max_kw, path, extensions, skip_max = FALSE) {
+    bounds <- schema_json_schema__resolve_bounds(
+        exact = args$len,
+        min_val = args$min.len,
+        max_val = args$max.len,
+        names_label = "`len`/`min.len`/`max.len`",
+        path = path,
+        extensions = extensions
+    )
+    if (!is.null(bounds$min)) {
+        out[[min_kw]] <- bounds$min
+    }
+    if (!is.null(bounds$max) && !skip_max) {
+        out[[max_kw]] <- bounds$max
     }
     out
 }
 
-schema_json_schema__apply_string_args <- function(out, args) {
-    if (!is.null(args$n.chars)) {
-        n <- schema_json_schema__to_safe_int(args$n.chars)
-        out$minLength <- n
-        out$maxLength <- n
-    } else {
-        if (!is.null(args$min.chars)) {
-            out$minLength <- schema_json_schema__to_safe_int(args$min.chars)
-        }
-        if (!is.null(args$max.chars)) {
-            out$maxLength <- schema_json_schema__to_safe_int(args$max.chars)
-        }
+schema_json_schema__apply_string_args <- function(out, args, path, extensions) {
+    bounds <- schema_json_schema__resolve_bounds(
+        exact = args$n.chars,
+        min_val = args$min.chars,
+        max_val = args$max.chars,
+        names_label = "`n.chars`/`min.chars`/`max.chars`",
+        path = path,
+        extensions = extensions
+    )
+    if (!is.null(bounds$min)) {
+        out$minLength <- bounds$min
+    }
+    if (!is.null(bounds$max)) {
+        out$maxLength <- bounds$max
     }
     if (!is.null(args$pattern)) {
         out$pattern <- args$pattern
@@ -315,7 +344,7 @@ schema_json_schema__export_leaf_std <- function(node, path, ctx) {
             extensions
         )
         out <- list(type = if (null_ok) list("string", "null") else "string")
-        return(schema_json_schema__apply_string_args(out, args))
+        return(schema_json_schema__apply_string_args(out, args, path, extensions))
     }
 
     if (kind %in% c("number", "int")) {
@@ -434,13 +463,13 @@ schema_json_schema__export_leaf_std <- function(node, path, ctx) {
         items <- list(type = item_type)
 
         if (kind == "character") {
-            items <- schema_json_schema__apply_string_args(items, args)
+            items <- schema_json_schema__apply_string_args(items, args, path, extensions)
         } else if (kind %in% c("numeric", "double", "integerish", "integer")) {
             items <- schema_json_schema__apply_number_args(items, args, is_int = kind %in% c("integerish", "integer"))
         }
 
         out <- list(type = if (null_ok) list("array", "null") else "array")
-        out <- schema_json_schema__apply_length_bounds(out, args, "minItems", "maxItems")
+        out <- schema_json_schema__apply_length_bounds(out, args, "minItems", "maxItems", path, extensions)
         if (isTRUE(args$unique)) {
             out$uniqueItems <- TRUE
         }
@@ -461,7 +490,7 @@ schema_json_schema__export_leaf_std <- function(node, path, ctx) {
             items$enum <- schema_json_schema__as_json_array(args$levels)
         }
         base <- list(type = "array", items = items)
-        base <- schema_json_schema__apply_length_bounds(base, args, "minItems", "maxItems")
+        base <- schema_json_schema__apply_length_bounds(base, args, "minItems", "maxItems", path, extensions)
         if (null_ok) {
             return(list(anyOf = list(base, list(type = "null"))))
         }
@@ -554,8 +583,8 @@ schema_json_schema__export_container <- function(node, path, ctx) {
             )
         }
         std <- list(type = if (null_ok) list("object", "array", "null") else list("object", "array"))
-        std <- schema_json_schema__apply_length_bounds(std, args, "minProperties", "maxProperties")
-        std <- schema_json_schema__apply_length_bounds(std, args, "minItems", "maxItems")
+        std <- schema_json_schema__apply_length_bounds(std, args, "minProperties", "maxProperties", path, extensions)
+        std <- schema_json_schema__apply_length_bounds(std, args, "minItems", "maxItems", path, extensions)
         std[["x-schemate"]] <- list(
             check = schema_json_schema__encode_ext_check(node@value),
             keys = FALSE
@@ -583,10 +612,19 @@ schema_json_schema__export_container <- function(node, path, ctx) {
             is.null(node@rest) &&
             is.null(args$len) &&
             !is.null(args$max.len) &&
+            (is.null(args$min.len) || args$min.len <= args$max.len) &&
             schema_json_schema__is_whole_number(args$max.len) &&
             round(args$max.len) == n_pos
 
-        core <- schema_json_schema__apply_length_bounds(core, args, "minItems", "maxItems", skip_max = use_items_false)
+        core <- schema_json_schema__apply_length_bounds(
+            core,
+            args,
+            "minItems",
+            "maxItems",
+            path,
+            extensions,
+            skip_max = use_items_false
+        )
         if (n_pos > 0L) {
             core$prefixItems <- lapply(seq_len(n_pos), function(i) {
                 schema_json_schema__export_node(
@@ -752,7 +790,7 @@ schema_json_schema__export_container <- function(node, path, ctx) {
 
     core <- list(type = "object")
     if (identical(kind, "list")) {
-        core <- schema_json_schema__apply_length_bounds(core, args, "minProperties", "maxProperties")
+        core <- schema_json_schema__apply_length_bounds(core, args, "minProperties", "maxProperties", path, extensions)
     }
 
     req <- schema_json_schema__first_key_set(

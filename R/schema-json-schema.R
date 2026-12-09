@@ -1315,7 +1315,8 @@ schema_json_schema__atomic_item_stub <- function(x, ctx) {
     if ("enum" %in% names(items)) {
         return(list(type = "string"))
     }
-    list(type = items[["type"]])
+    item_types <- schema_json_schema__parse_types(items, "$")
+    list(type = item_types[[1L]])
 }
 
 schema_json_schema__atomic_stubs_compatible <- function(a, b) {
@@ -1349,7 +1350,8 @@ schema_json_schema__import_array <- function(
     null_ok = FALSE,
     desc = NULL,
     ext = NULL,
-    enclosing_items = NULL
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
 ) {
     min_items <- if ("minItems" %in% names(x)) {
         schema_json_schema__assert_nonneg_int(x[["minItems"]], "minItems", path)
@@ -1371,12 +1373,13 @@ schema_json_schema__import_array <- function(
     if (identical(ctx$representation, "r") && (is.null(ext) || !"check" %in% names(ext))) {
         if (!is.null(enclosing_items)) {
             if ("prefixItems" %in% names(x)) {
-                schema_json_schema__error(
-                    path,
-                    "`prefixItems` cannot be combined with an enclosing homogeneous scalar array in `representation = \"r\"`; use `representation = \"json\"` instead."
-                )
-            }
-            if (!"items" %in% names(x)) {
+                if (isTRUE(enclosing_conjunctive)) {
+                    schema_json_schema__error(
+                        path,
+                        "`prefixItems` cannot be combined with an enclosing homogeneous scalar array in `representation = \"r\"`; use `representation = \"json\"` instead."
+                    )
+                }
+            } else if (!"items" %in% names(x)) {
                 x_with_items <- c(x, list(items = enclosing_items))
                 atomic_node <- schema_json_schema__try_atomic_array(
                     x = x_with_items,
@@ -1398,24 +1401,29 @@ schema_json_schema__import_array <- function(
                     null_ok = null_ok,
                     desc = desc
                 )
-                if (is.null(atomic_node)) {
-                    schema_json_schema__error(
-                        path,
-                        "Non-atomic `items` cannot be combined with an enclosing homogeneous scalar array in `representation = \"r\"`; use `representation = \"json\"` instead."
-                    )
-                }
-                branch_stub <- schema_json_schema__atomic_item_stub(x, ctx)
-                if (!is.null(branch_stub) && !schema_json_schema__atomic_stubs_compatible(enclosing_items, branch_stub)) {
-                    schema_json_schema__error(
-                        path,
-                        sprintf(
-                            "Array `items` of type '%s' conflicts with enclosing homogeneous scalar array of type '%s'.",
-                            branch_stub[["type"]],
-                            enclosing_items[["type"]]
+                if (isTRUE(enclosing_conjunctive)) {
+                    if (is.null(atomic_node)) {
+                        schema_json_schema__error(
+                            path,
+                            "Non-atomic `items` cannot be combined with an enclosing homogeneous scalar array in `representation = \"r\"`; use `representation = \"json\"` instead."
                         )
-                    )
+                    }
+                    branch_stub <- schema_json_schema__atomic_item_stub(x, ctx)
+                    if (!is.null(branch_stub) && !schema_json_schema__atomic_stubs_compatible(enclosing_items, branch_stub)) {
+                        schema_json_schema__error(
+                            path,
+                            sprintf(
+                                "Array `items` of type '%s' conflicts with enclosing homogeneous scalar array of type '%s'.",
+                                branch_stub[["type"]],
+                                enclosing_items[["type"]]
+                            )
+                        )
+                    }
+                    return(atomic_node)
                 }
-                return(atomic_node)
+                if (!is.null(atomic_node)) {
+                    return(atomic_node)
+                }
             }
         } else {
             atomic_node <- schema_json_schema__try_atomic_array(
@@ -1553,11 +1561,10 @@ schema_json_schema__import_with_ext_check <- function(x, ext, path, ctx, desc) {
         any(SCHEMA_JSON_SCHEMA_ARRAY_KEYWORDS %in% names(source_node))
 
     if (is_unnamed) {
-        arr_ctx <- schema_json_schema__import_ctx(ctx$defs, representation = "json", extensions = ctx$extensions)
         return(schema_json_schema__import_array(
             x = source_node,
             path = path,
-            ctx = arr_ctx,
+            ctx = ctx,
             null_ok = FALSE,
             desc = desc,
             ext = ext
@@ -1624,7 +1631,16 @@ schema_json_schema__check_type_keyword_compat <- function(nms, types, path) {
     invisible(TRUE)
 }
 
-schema_json_schema__import_typed <- function(x, types, path, ctx, desc = NULL, ext = NULL, enclosing_items = NULL) {
+schema_json_schema__import_typed <- function(
+    x,
+    types,
+    path,
+    ctx,
+    desc = NULL,
+    ext = NULL,
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
+) {
     nms <- names(x)
     schema_json_schema__check_type_keyword_compat(nms, types, path)
 
@@ -1655,7 +1671,8 @@ schema_json_schema__import_typed <- function(x, types, path, ctx, desc = NULL, e
                 null_ok = null_ok,
                 desc = desc,
                 ext = ext,
-                enclosing_items = enclosing_items
+                enclosing_items = enclosing_items,
+                enclosing_conjunctive = enclosing_conjunctive
             )
         ))
     }
@@ -1669,7 +1686,8 @@ schema_json_schema__import_typed <- function(x, types, path, ctx, desc = NULL, e
             ctx = ctx,
             desc = NULL,
             ext = NULL,
-            enclosing_items = if (identical(single_t, "array")) enclosing_items else NULL
+            enclosing_items = if (identical(single_t, "array")) enclosing_items else NULL,
+            enclosing_conjunctive = if (identical(single_t, "array")) enclosing_conjunctive else FALSE
         )
     })
 
@@ -1682,7 +1700,8 @@ schema_json_schema__import_combinator_branches <- function(
     path,
     ctx,
     enclosing_type,
-    enclosing_items = NULL
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
 ) {
     raw_branches <- schema_json_schema__extract_array(x[[keyword]], keyword, path)
     if (!length(raw_branches)) {
@@ -1699,7 +1718,8 @@ schema_json_schema__import_combinator_branches <- function(
             ctx = ctx,
             root = FALSE,
             enclosing_type = enclosing_type,
-            enclosing_items = branch_items
+            enclosing_items = branch_items,
+            enclosing_conjunctive = enclosing_conjunctive
         )
     })
 }
@@ -1710,7 +1730,8 @@ schema_json_schema__import_node <- function(
     ctx,
     root = FALSE,
     enclosing_type = NULL,
-    enclosing_items = NULL
+    enclosing_items = NULL,
+    enclosing_conjunctive = FALSE
 ) {
     schema_json_schema__assert_schema_object(x, path)
     schema_json_schema__validate_keywords(x, path, root = root)
@@ -1790,13 +1811,18 @@ schema_json_schema__import_node <- function(
 
     # Propagate atomic array items context from outer `items` or `allOf` sibling branches
     node_items <- enclosing_items
+    node_conjunctive <- enclosing_conjunctive
     if (is.null(node_items) && identical(types, "array") && "items" %in% nms) {
         node_items <- schema_json_schema__atomic_item_stub(x, ctx)
     }
     if (is.null(node_items) && "allOf" %in% nms && (is.null(types) || identical(types, "array"))) {
         raw_allof <- tryCatch(schema_json_schema__extract_array(x[["allOf"]], "allOf", path), error = function(e) NULL)
         if (!is.null(raw_allof)) {
-            node_items <- schema_json_schema__allof_atomic_stub(raw_allof, ctx)
+            allof_stub <- schema_json_schema__allof_atomic_stub(raw_allof, ctx)
+            if (!is.null(allof_stub)) {
+                node_items <- allof_stub
+                node_conjunctive <- TRUE
+            }
         }
     }
 
@@ -1832,7 +1858,8 @@ schema_json_schema__import_node <- function(
                 ctx = ctx,
                 desc = if (base_only && !has_const && !has_enum) desc else NULL,
                 ext = ext,
-                enclosing_items = node_items
+                enclosing_items = node_items,
+                enclosing_conjunctive = node_conjunctive
             )
         }
     }
@@ -1846,7 +1873,8 @@ schema_json_schema__import_node <- function(
             path,
             ctx,
             child_enclosing_type,
-            enclosing_items = node_items
+            enclosing_items = node_items,
+            enclosing_conjunctive = TRUE
         )
         if (!length(components) && !any(c("anyOf", "oneOf", "not") %in% nms)) {
             return(SchemaNodeAllCmpt(branches = branches, desc = desc))
@@ -1861,7 +1889,8 @@ schema_json_schema__import_node <- function(
             path,
             ctx,
             child_enclosing_type,
-            enclosing_items = node_items
+            enclosing_items = node_items,
+            enclosing_conjunctive = FALSE
         )
         components[[length(components) + 1L]] <- SchemaNodeAnyCmpt(branches = branches)
     }
@@ -1873,7 +1902,8 @@ schema_json_schema__import_node <- function(
             path,
             ctx,
             child_enclosing_type,
-            enclosing_items = node_items
+            enclosing_items = node_items,
+            enclosing_conjunctive = FALSE
         )
         components[[length(components) + 1L]] <- SchemaNodeOneCmpt(branches = branches)
     }
@@ -1885,7 +1915,8 @@ schema_json_schema__import_node <- function(
             ctx = ctx,
             root = FALSE,
             enclosing_type = child_enclosing_type,
-            enclosing_items = node_items
+            enclosing_items = node_items,
+            enclosing_conjunctive = FALSE
         )
         components[[length(components) + 1L]] <- SchemaNodeNotCmpt(branch = branch)
     }

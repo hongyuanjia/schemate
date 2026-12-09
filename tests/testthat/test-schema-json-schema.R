@@ -1465,4 +1465,151 @@ test_that("representation = 'r' propagates atomic array items across combinators
         ),
         representation = "r"
     ))
+
+    # 1-element type array normalizes to scalar type for compatibility checks
+    single_type_arr <- from_json_schema(
+        list(
+            type = "array",
+            items = list(type = list("string")),
+            allOf = list(list(items = list(type = "string"), minItems = 1L))
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(single_type_arr, c("a", "b"), mode = "test"))
+    expect_false(schema_validate(single_type_arr, character(), mode = "test"))
+
+    # Non-conjunctive combinators (not / anyOf / oneOf) with their own items/prefixItems do not falsely error
+    not_other_items <- from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            not = list(items = list(type = "integer"))
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(not_other_items, c("a", "b"), mode = "test"))
+
+    any_mixed_branch <- from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            anyOf = list(
+                list(minItems = 2L),
+                list(items = list(type = "integer"))
+            )
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(any_mixed_branch, c("a", "b"), mode = "test"))
+    expect_false(schema_validate(any_mixed_branch, "a", mode = "test"))
+
+    not_prefix_branch <- from_json_schema(
+        list(
+            type = "array",
+            items = list(type = "string"),
+            not = list(prefixItems = list(list(const = "bad")))
+        ),
+        representation = "r"
+    )
+    expect_true(schema_validate(not_prefix_branch, c("ok", "fine"), mode = "test"))
+})
+
+test_that("unnamed container with x-schemate$check preserves representation = 'r' for nested atomic children", {
+    skip_if_not_installed("jsonlite")
+
+    len_nested_atomic <- schema_doc(list(
+        check = list(kind = "list", len = 2L),
+        keys = list(type = "unnamed"),
+        rest = list(check = list(kind = "character", any.missing = FALSE))
+    ))
+    nullable_nested_positions <- schema_doc(list(
+        check = list(kind = "list", null.ok = TRUE),
+        keys = list(type = "unnamed"),
+        positions = list(
+            list(check = list(kind = "character", any.missing = FALSE)),
+            list(check = list(kind = "integerish", any.missing = FALSE))
+        )
+    ))
+
+    for (doc in list(len_nested_atomic, nullable_nested_positions)) {
+        js <- to_json_schema(doc, representation = "r", extensions = TRUE)
+        rt_mem <- from_json_schema(js, representation = "r", extensions = TRUE)
+        expect_equal(as.list(rt_mem), as.list(doc))
+
+        tmp <- tempfile(fileext = ".json")
+        on.exit(unlink(tmp), add = TRUE)
+        schema_write(doc, tmp, format = "json_schema")
+        rt_file <- schema_read(tmp)
+        expect_equal(as.list(rt_file), as.list(doc))
+    }
+
+    rt_len <- from_json_schema(to_json_schema(len_nested_atomic, extensions = TRUE), extensions = TRUE)
+    expect_true(schema_validate(rt_len, list(c("a", "b"), c("c")), mode = "test"))
+    expect_false(schema_validate(rt_len, list(c("a")), mode = "test"))
+
+    rt_null <- from_json_schema(to_json_schema(nullable_nested_positions, extensions = TRUE), extensions = TRUE)
+    expect_true(schema_validate(rt_null, NULL, mode = "test"))
+    expect_true(schema_validate(rt_null, list(c("a", "b"), c(1L, 2L)), mode = "test"))
+})
+
+test_that("combined len/n.chars and min/max bounds resolve cleanly or error when unsatisfiable", {
+    unsat_len_min <- schema_doc(list(
+        check = list(kind = "character", any.missing = FALSE, len = 2L, min.len = 3L)
+    ))
+    unsat_min_max <- schema_doc(list(
+        check = list(kind = "character", any.missing = FALSE, min.len = 5L, max.len = 2L)
+    ))
+
+    expect_error(to_json_schema(unsat_len_min, extensions = FALSE))
+    expect_error(to_json_schema(unsat_min_max, extensions = FALSE))
+
+    for (doc in list(unsat_len_min, unsat_min_max)) {
+        js <- to_json_schema(doc, extensions = TRUE)
+        expect_null(js$minItems)
+        expect_null(js$maxItems)
+        expect_true(has_x_schemate(js))
+        expect_equal(as.list(from_json_schema(js, extensions = TRUE)), as.list(doc))
+    }
+
+    sat_len_min <- schema_doc(list(
+        check = list(kind = "character", any.missing = FALSE, len = 2L, min.len = 1L)
+    ))
+    sat_len_pure <- to_json_schema(sat_len_min, extensions = FALSE)
+    expect_false(has_x_schemate(sat_len_pure))
+    expect_equal(sat_len_pure$minItems, 2L)
+    expect_equal(sat_len_pure$maxItems, 2L)
+
+    sat_len_ext <- to_json_schema(sat_len_min, extensions = TRUE)
+    expect_equal(as.list(from_json_schema(sat_len_ext, extensions = TRUE)), as.list(sat_len_min))
+
+    if ("max.chars" %in% names(formals(checkmate::check_string))) {
+        unsat_str_exact <- schema_doc(list(
+            check = list(kind = "string", n.chars = 2L, max.chars = 1L)
+        ))
+        unsat_str_range <- schema_doc(list(
+            check = list(kind = "string", min.chars = 5L, max.chars = 2L)
+        ))
+
+        expect_error(to_json_schema(unsat_str_exact, extensions = FALSE))
+        expect_error(to_json_schema(unsat_str_range, extensions = FALSE))
+
+        for (doc in list(unsat_str_exact, unsat_str_range)) {
+            js <- to_json_schema(doc, extensions = TRUE)
+            expect_null(js$minLength)
+            expect_null(js$maxLength)
+            expect_true(has_x_schemate(js))
+            expect_equal(as.list(from_json_schema(js, extensions = TRUE)), as.list(doc))
+        }
+
+        sat_str_exact <- schema_doc(list(
+            check = list(kind = "string", n.chars = 2L, min.chars = 1L)
+        ))
+        sat_str_pure <- to_json_schema(sat_str_exact, extensions = FALSE)
+        expect_false(has_x_schemate(sat_str_pure))
+        expect_equal(sat_str_pure$minLength, 2L)
+        expect_equal(sat_str_pure$maxLength, 2L)
+
+        sat_str_ext <- to_json_schema(sat_str_exact, extensions = TRUE)
+        expect_equal(as.list(from_json_schema(sat_str_ext, extensions = TRUE)), as.list(sat_str_exact))
+    }
 })
