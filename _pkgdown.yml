@@ -103,6 +103,11 @@ articles:
     contents:
       - schema-dsl
 
+  - title: JSON Schema (Draft 2020-12)
+    navbar:
+    contents:
+      - json-schema
+
 navbar:
   structure:
     left: [intro, reference, news, articles]

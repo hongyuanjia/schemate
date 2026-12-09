@@ -58,13 +58,37 @@ schema_json_schema__same_rule_check <- function(x, y) {
     schema_json_schema__arg_lists_equivalent(ax, ay)
 }
 
+SCHEMA_JSON_SCHEMA_SET_NAMES_ARGS <- c("subset.of", "must.include", "disjunct.from", "permutation.of")
+
 schema_json_schema__same_rule_names <- function(x, y) {
     if (is.null(x) || is.null(y)) {
         return(is.null(x) && is.null(y))
     }
     ax <- schema_json_schema__normalize_names_args(x@args)
     ay <- schema_json_schema__normalize_names_args(y@args)
-    schema_json_schema__arg_lists_equivalent(ax, ay)
+    if (length(ax) != length(ay)) {
+        return(FALSE)
+    }
+    if (!length(ax)) {
+        return(TRUE)
+    }
+    nms_x <- names(ax)
+    nms_y <- names(ay)
+    if (!setequal(nms_x, nms_y)) {
+        return(FALSE)
+    }
+    for (nm in nms_x) {
+        vx <- ax[[nm]]
+        vy <- ay[[nm]]
+        if (nm %in% SCHEMA_JSON_SCHEMA_SET_NAMES_ARGS && is.character(vx) && is.character(vy)) {
+            if (anyNA(vx) || anyNA(vy) || length(vx) != length(vy) || !setequal(vx, vy)) {
+                return(FALSE)
+            }
+        } else if (!schema_json_schema__values_equivalent(vx, vy)) {
+            return(FALSE)
+        }
+    }
+    TRUE
 }
 
 schema_json_schema__encode_arg_value <- function(val, name, vector_args) {

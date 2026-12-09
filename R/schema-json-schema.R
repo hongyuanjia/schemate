@@ -726,13 +726,8 @@ schema_json_schema__scalar_to_node <- function(val, preferred_types = NULL, desc
         }
         kind <- if (use_int) "int" else "number"
         bound <- if (use_int) schema_json_schema__to_safe_int(val) else val
-        args <- if (use_int) {
-            list(lower = bound, upper = bound)
-        } else {
-            list(lower = bound, upper = bound, finite = TRUE)
-        }
         return(SchemaNodeLeaf(
-            value = SchemaRuleCheck(kind = kind, args = args),
+            value = SchemaRuleCheck(kind = kind, args = list(lower = bound, upper = bound)),
             desc = desc
         ))
     }
@@ -890,7 +885,7 @@ schema_json_schema__import_number_args <- function(x, is_int, path) {
         val <- schema_json_schema__assert_number(x[["maximum"]], "maximum", path)
         args$upper <- if (is_int) schema_json_schema__to_safe_int(val) else val
     }
-    if (!is_int) {
+    if (!is_int && (is.null(args$lower) || is.null(args$upper))) {
         args$finite <- TRUE
     }
     args

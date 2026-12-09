@@ -1613,3 +1613,102 @@ test_that("combined len/n.chars and min/max bounds resolve cleanly or error when
         expect_equal(as.list(from_json_schema(sat_str_ext, extensions = TRUE)), as.list(sat_str_exact))
     }
 })
+
+test_that("order-independent keys sets and doubly-bounded numbers emit zero x-schemate", {
+    reordered_keys_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        keys = list(
+            type = "named",
+            must.include = c("b", "a"),
+            subset.of = c("c", "b", "a")
+        ),
+        fields = list(
+            a = list(check = list(kind = "string")),
+            b = list(check = list(kind = "int")),
+            c = list(check = list(kind = "flag"))
+        )
+    ))
+
+    js_ext <- to_json_schema(reordered_keys_doc, extensions = TRUE)
+    expect_false(has_x_schemate(js_ext))
+    js_pure <- to_json_schema(reordered_keys_doc, extensions = FALSE)
+    expect_false(has_x_schemate(js_pure))
+
+    rt_reordered <- from_json_schema(js_ext)
+    expect_true(schema_validate(rt_reordered, list(a = "ok", b = 1L), mode = "test"))
+    expect_true(schema_validate(rt_reordered, list(b = 1L, a = "ok", c = TRUE), mode = "test"))
+    expect_false(schema_validate(rt_reordered, list(a = "ok"), mode = "test"))
+    expect_false(schema_validate(rt_reordered, list(a = "ok", b = 1L, d = 2L), mode = "test"))
+
+    # identical.to remains order-sensitive
+    ordered_identical_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        keys = list(identical.to = c("b", "a")),
+        fields = list(
+            a = list(check = list(kind = "string")),
+            b = list(check = list(kind = "int"))
+        )
+    ))
+    expect_error(to_json_schema(ordered_identical_doc, extensions = FALSE))
+    ordered_js <- to_json_schema(ordered_identical_doc, extensions = TRUE)
+    expect_true(has_x_schemate(ordered_js))
+    rt_ordered <- from_json_schema(ordered_js, extensions = TRUE)
+    expect_identical(rt_ordered@root@name@args$identical.to, c("b", "a"))
+    expect_true(schema_validate(rt_ordered, list(b = 1L, a = "ok"), mode = "test"))
+    expect_false(schema_validate(rt_ordered, list(a = "ok", b = 1L), mode = "test"))
+
+    # Doubly-bounded number / numeric / const omit redundant finite = TRUE and emit zero x-schemate
+    lon_doc <- from_json_schema(list(type = "number", minimum = -180, maximum = 360))
+    expect_null(lon_doc@root@value@args$finite)
+    expect_true(schema_validate(lon_doc, 0, mode = "test"))
+    expect_false(schema_validate(lon_doc, Inf, mode = "test"))
+    expect_false(schema_validate(lon_doc, -Inf, mode = "test"))
+    expect_false(has_x_schemate(to_json_schema(lon_doc, extensions = TRUE)))
+    expect_false(has_x_schemate(to_json_schema(lon_doc, extensions = FALSE)))
+
+    vec_bounded_doc <- from_json_schema(list(
+        type = "array",
+        items = list(type = "number", minimum = 0, maximum = 1)
+    ))
+    expect_null(vec_bounded_doc@root@value@args$finite)
+    expect_true(schema_validate(vec_bounded_doc, c(0, 0.5, 1), mode = "test"))
+    expect_false(schema_validate(vec_bounded_doc, c(0.5, Inf), mode = "test"))
+    expect_false(schema_validate(vec_bounded_doc, c(-Inf, 0.5), mode = "test"))
+    expect_false(has_x_schemate(to_json_schema(vec_bounded_doc, extensions = TRUE)))
+    expect_false(has_x_schemate(to_json_schema(vec_bounded_doc, extensions = FALSE)))
+
+    const_num_doc <- from_json_schema(list(const = 3.5))
+    expect_null(const_num_doc@root@value@args$finite)
+    expect_true(schema_validate(const_num_doc, 3.5, mode = "test"))
+    expect_false(schema_validate(const_num_doc, Inf, mode = "test"))
+    expect_false(schema_validate(const_num_doc, -Inf, mode = "test"))
+
+    # Hand-authored doubly-bounded number / numeric export with zero x-schemate and round-trip identically
+    hand_lon <- schema_doc(list(check = list(kind = "number", lower = -180, upper = 360)))
+    hand_lon_js <- to_json_schema(hand_lon, extensions = TRUE)
+    expect_false(has_x_schemate(hand_lon_js))
+    expect_equal(as.list(from_json_schema(hand_lon_js)), as.list(hand_lon))
+
+    hand_vec <- schema_doc(list(check = list(kind = "numeric", any.missing = FALSE, lower = 0, upper = 1)))
+    hand_vec_js <- to_json_schema(hand_vec, extensions = TRUE)
+    expect_false(has_x_schemate(hand_vec_js))
+    expect_equal(as.list(from_json_schema(hand_vec_js)), as.list(hand_vec))
+
+    # Unbounded and single-bounded numbers still import with finite = TRUE and reject Inf/-Inf
+    unbounded_num <- from_json_schema(list(type = "number"))
+    expect_true(isTRUE(unbounded_num@root@value@args$finite))
+    expect_false(schema_validate(unbounded_num, Inf, mode = "test"))
+
+    lower_only_num <- from_json_schema(list(type = "number", minimum = 0))
+    expect_true(isTRUE(lower_only_num@root@value@args$finite))
+    expect_false(schema_validate(lower_only_num, Inf, mode = "test"))
+    expect_false(schema_validate(lower_only_num, -1, mode = "test"))
+
+    upper_only_arr <- from_json_schema(list(
+        type = "array",
+        items = list(type = "number", maximum = 10)
+    ))
+    expect_true(isTRUE(upper_only_arr@root@value@args$finite))
+    expect_false(schema_validate(upper_only_arr, c(1, -Inf), mode = "test"))
+    expect_false(schema_validate(upper_only_arr, c(1, 11), mode = "test"))
+})

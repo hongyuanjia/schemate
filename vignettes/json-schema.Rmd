@@ -1,0 +1,285 @@
+---
+title: "JSON Schema (Draft 2020-12)"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{JSON Schema (Draft 2020-12)}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(schemate)
+has_jsonlite <- requireNamespace("jsonlite", quietly = TRUE)
+```
+
+`schemate` uses `SchemaDoc` as a single intermediate representation for both its
+compact `checkmate`-first DSL and [JSON Schema (Draft 2020-12)](https://json-schema.org/).
+You can import Draft 2020-12 schemas with `from_json_schema()`, export
+`SchemaDoc`, `SchemaFlat`, or `SchemaNode` objects with `to_json_schema()`, and
+read or write JSON files with `schema_read()` and `schema_write()`.
+
+All validation still compiles to `checkmate::check_*()` calls through
+`SchemaFlat`, with zero extra runtime dependencies beyond `checkmate` and `S7`
+(plus the suggested package `jsonlite` when reading or writing JSON text/files).
+
+## Reading And Validating JSON Schema
+
+`schema_read()` defaults to `format = "auto"`: it inspects top-level keywords
+(and nested `$defs`/`not` when only shared keys are present) to detect whether a
+document is Draft 2020-12 JSON Schema or the compact `schemate` DSL, and errors
+loudly if both vocabularies are mixed. You can also pass
+`format = "json_schema"` explicitly, or call `from_json_schema()` directly on an
+R list.
+
+```{r read-validate, eval = has_jsonlite}
+schema <- schema_read('{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Run Configuration",
+  "description": "Configuration payload for a simulation run.",
+  "$defs": {
+    "non_empty_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9_-]+$"
+    }
+  },
+  "type": "object",
+  "required": ["run_id", "sites"],
+  "properties": {
+    "run_id": { "$ref": "#/$defs/non_empty_id" },
+    "mode": { "type": ["string", "null"], "enum": ["fast", "full", null] },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "sites": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "lat", "lon"],
+        "properties": {
+          "id": { "$ref": "#/$defs/non_empty_id" },
+          "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+          "lon": { "type": "number", "minimum": -180, "maximum": 180 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}')
+
+flat <- schema_flatten(schema)
+
+good <- list(
+    run_id = "run_01",
+    mode = "fast",
+    tags = c("baseline", "qc"),
+    sites = list(
+        list(id = "site_a", lat = 29.56, lon = 106.55)
+    )
+)
+
+schema_validate(flat, good, mode = "test", name = "config")
+
+bad <- good
+bad$sites[[1L]]$lat <- 120
+schema_validate(flat, bad, mode = "check", name = "config")
+```
+
+Because `schema_read()` parses JSON Schema with `simplifyVector = FALSE`, mixed
+scalar `enum` lists such as `["auto", 1, true, null]` preserve their distinct
+JSON types instead of being coerced to character.
+
+## Exporting To Draft 2020-12
+
+`to_json_schema()` converts any `SchemaDoc`, `SchemaFlat`, or `SchemaNode` into
+a Draft 2020-12 R list ready for `jsonlite::toJSON(..., auto_unbox = TRUE, null = "null")`
+or `schema_write(..., format = "json_schema")`. All JSON-array keywords
+(`required`, `enum`, multi-type `type`, `allOf`, `anyOf`, `oneOf`,
+`prefixItems`) are emitted as unnamed lists so single-element arrays are never
+unboxed to scalars.
+
+```{r export-json-schema, eval = has_jsonlite}
+js <- to_json_schema(
+    schema,
+    id = "https://example.org/schemas/run-config.json",
+    title = "Run Configuration"
+)
+
+cat(jsonlite::toJSON(js, pretty = TRUE, auto_unbox = TRUE, null = "null"))
+
+path <- tempfile(fileext = ".json")
+schema_write(schema, path, format = "json_schema", title = "Run Configuration")
+restored <- schema_read(path)
+schema_validate(restored, good, mode = "test")
+```
+
+Pass `schema = NULL` to `to_json_schema()` or `schema_write(..., format = "json_schema")`
+if you want to omit the root `"$schema"` key.
+
+## Array Representation: `"r"` vs `"json"`
+
+Both `from_json_schema()` and `to_json_schema()` accept
+`representation = c("r", "json")`:
+
+- `"r"` (default) matches idiomatic R objects and
+  `jsonlite::fromJSON(..., simplifyVector = TRUE)`:
+  - Homogeneous scalar arrays (`items` of `string`, `number`, `integer`, or
+    `boolean`, or string `enum` without `prefixItems`) map to R atomic vector
+    checks (`character`, `numeric`, `integerish`, `logical`, `subset`) with
+    `any.missing = FALSE`.
+  - Object arrays, nested arrays, combinator arrays, and tuple arrays
+    (`prefixItems`, including closed tuples with `items: false`) map to unnamed
+    `list` containers (`keys = list(type = "unnamed")`, `positions`, `rest`).
+- `"json"` matches raw JSON ASTs parsed with
+  `jsonlite::fromJSON(..., simplifyVector = FALSE)`:
+  - Every JSON array maps to an unnamed `list` container, distinguishing a
+    scalar `"a"` from a 1-element array `list("a")`.
+
+```{r array-representation}
+arr_js <- list(
+    type = "array",
+    items = list(type = "string", minLength = 1L),
+    minItems = 1L
+)
+
+r_doc <- from_json_schema(arr_js, representation = "r")
+json_doc <- from_json_schema(arr_js, representation = "json")
+
+schema_validate(r_doc, c("alpha", "beta"), mode = "test")
+schema_validate(r_doc, list("alpha", "beta"), mode = "test")
+
+schema_validate(json_doc, list("alpha", "beta"), mode = "test")
+schema_validate(json_doc, c("alpha", "beta"), mode = "test")
+```
+
+Fixed-length tuples use `prefixItems` with `items: false`, which maps to
+`positions` plus `max.len = length(prefixItems)` in both representations:
+
+```{r tuple-example}
+tuple_doc <- from_json_schema(list(
+    type = "array",
+    prefixItems = list(
+        list(type = "string"),
+        list(type = "integer")
+    ),
+    items = FALSE
+))
+
+schema_validate(tuple_doc, list("x", 1L), mode = "test")
+schema_validate(tuple_doc, list("x", 1L, "extra"), mode = "check", name = "tuple")
+```
+
+## Extensions And Round-Trip Fidelity
+
+`schemate` supports two export/import modes via `extensions = TRUE` (default)
+and `extensions = FALSE`:
+
+- **Zero-noise rule (`extensions = TRUE`)**: when standard Draft 2020-12 output
+  already round-trips to an equivalent `SchemaNode`, `to_json_schema()` emits
+  **no** `x-schemate` key at all.
+- **On-demand `x-schemate` (`extensions = TRUE`)**: when a schema uses
+  R-specific or finer-grained constructs (such as root `version`, `groups`,
+  `count`, strict `integer`/`double` storage modes, `data_frame` / `data_table`
+  / `tibble`, `factor`, `date`, `posixct`, bare `list`, `ignore.case = TRUE`, or
+  `keys$identical.to`), `to_json_schema()` emits a standard Draft 2020-12
+  approximation alongside a minimal `x-schemate` payload so
+  `from_json_schema()` restores the original `SchemaDoc` losslessly.
+- **Strict standard mode (`extensions = FALSE`)**:
+  - On export, `to_json_schema(..., extensions = FALSE)` forbids `x-schemate`
+    and errors loudly with the node path whenever a node has R-only kinds or
+    non-JSON-Schema validation semantics (such as `data_frame`, `factor`,
+    `ignore.case = TRUE`, `keys$identical.to`, bare `list`, or atomic vectors
+    allowing `NA`). Semantically equivalent `groups` expansion and non-validating
+    root `version` metadata are allowed cleanly.
+  - On import, `from_json_schema(..., extensions = FALSE)` ignores any
+    `x-schemate` metadata and compiles pure Draft 2020-12 semantics only.
+
+```{r extensions-example, eval = has_jsonlite}
+r_only <- schema_doc(list(
+    version = "1.0.0",
+    check = list(kind = "list"),
+    keys = list(type = "named", must.include = c("n", "a", "b")),
+    fields = list(
+        n = schema_check("count", positive = TRUE),
+        tbl = list(
+            check = list(kind = "data_frame", min.rows = 1L),
+            fields = list(x = schema_check("double", any.missing = FALSE))
+        )
+    ),
+    groups = list(
+        schema_group(c("a", "b"), schema_check("string", min.chars = 1L))
+    )
+))
+
+# Lossless round-trip with extensions = TRUE
+js_lossless <- to_json_schema(r_only, extensions = TRUE)
+restored_r <- from_json_schema(js_lossless, extensions = TRUE)
+identical(as.list(r_only), as.list(restored_r))
+
+# Pure Draft 2020-12 import ignores x-schemate
+pure_import <- from_json_schema(js_lossless, extensions = FALSE)
+is.null(pure_import@version)
+
+# Strict pure export errors loudly on R-only data_frame / double
+try(to_json_schema(r_only, extensions = FALSE))
+```
+
+## Keyword Mapping And Strict Validation
+
+`schemate` targets the bidirectional Draft 2020-12 subset that maps cleanly to
+`checkmate` without synthetic wrappers:
+
+| Draft 2020-12 keyword | `schemate` representation |
+| --- | --- |
+| `$defs`, `$ref` (`#/$defs/<name>`) | `SchemaDoc@defs`, `SchemaNodeRef` (with RFC 6901 `~0`/`~1` escaping) |
+| `allOf`, `anyOf`, `oneOf`, `not` | `all`, `any`, `one`, `not` |
+| `description` | node `@desc` |
+| `type: "string"`, `minLength`, `maxLength`, `pattern` | `string` (`min.chars`, `max.chars`, `pattern`) |
+| `type: "number"` / `"integer"`, `minimum`, `maximum` | `number` (`finite = TRUE` unless doubly bounded) / `int` (`lower`, `upper`) |
+| `type: "boolean"`, `type: "null"`, `{}` | `flag`, `null`, `vector(null.ok = TRUE)` |
+| `type: ["<T>", "null"]` | `null.ok = TRUE` on scalar/atomic leaves, or `any(..., null)` on containers |
+| `enum` (strings / nullable strings / mixed scalars), scalar `const` | `choice` / `true` / `false` / `null` / bounded `int` or `number` / `any` |
+| `type: "object"`, `properties`, `patternProperties`, `required`, `additionalProperties`, `minProperties`, `maxProperties` | `list` with `fields`, `patterns`, `rest`, `keys` (`type = "named"`, `must.include`, `subset.of`), `min.len`, `max.len` |
+| `type: "array"`, `items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems` | atomic vector (`"r"` scalar items) or unnamed `list` (`positions`, `rest`, `min.len`, `max.len`) |
+
+Pure Draft 2020-12 documentation annotations (`title`, `$id`, `$comment`,
+`default`, `examples`, `deprecated`, `readOnly`, `writeOnly`) are accepted on
+import and ignored during validation.
+
+To avoid silent semantic drift, `from_json_schema()` **errors loudly** with the
+schema path and offending keyword on unsupported constructs:
+
+- non-Draft-2020-12 `$schema` URIs;
+- `format`, `if`/`then`/`else`, `dependentRequired`/`dependentSchemas`/`dependencies`,
+  `unevaluatedProperties`/`unevaluatedItems`, `contains`/`minContains`/`maxContains`,
+  `propertyNames`, `multipleOf`, `exclusiveMinimum`/`exclusiveMaximum`,
+  `contentEncoding`/`contentMediaType`/`contentSchema`, and `$anchor`/`$dynamicRef`/`$dynamicAnchor`/`$vocabulary`;
+- remote or non-`#/$defs/` `$ref` pointers and `$defs` keys containing `/`;
+- boolean schemas (`true`/`false`) at node positions (except
+  `additionalProperties: true/false` and `items: false` with `prefixItems`);
+- non-scalar `const`/`enum` values and `uniqueItems: true` on non-atomic list arrays;
+- `additionalProperties: false` combined with `patternProperties`, or
+  `properties` keys that overlap a `patternProperties` regex;
+- unknown keywords outside `x-schemate`.
+
+If your workflow relies on full Draft 2020-12 evaluation (such as conditional
+`if`/`then`/`else` or `unevaluatedProperties`), use
+[`jsonvalidate`](https://docs.ropensci.org/jsonvalidate/).
+
+## Standalone Bundle And Pruning
+
+The generated standalone bundle (`R/standalone-schema.R`) includes both
+`from_json_schema()` and `to_json_schema()`. Internally, JSON Schema support is
+split cleanly into two source modules:
+
+- `R/schema-json-schema.R`: shared constants/helpers and `from_json_schema()`;
+- `R/schema-json-schema-export.R`: `to_json_schema()` and export-only helpers.
+
+Downstream packages that vendor the standalone bundle and only need to read and
+validate Draft 2020-12 schemas can prune the `schema-json-schema-export.R`
+section cleanly without affecting import or validation.
