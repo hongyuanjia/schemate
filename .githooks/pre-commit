@@ -1,3 +1,5 @@
 #!/usr/bin/env sh
+set -e
 
 Rscript tools/standalone/check-news.R
+Rscript tools/check-filemodes.R

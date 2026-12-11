@@ -4,12 +4,28 @@ if (identical(Sys.getenv("SCHEMATE_SKIP_STANDALONE_NEWS"), "1")) {
     quit(status = 0)
 }
 
-staged <- tryCatch(
-    system2("git", c("diff", "--cached", "--name-only"), stdout = TRUE, stderr = FALSE),
-    error = function(e) character()
-)
+args <- commandArgs(trailingOnly = TRUE)
+base_idx <- which(args == "--base")
+base_ref <- if (length(base_idx) && base_idx[[1L]] < length(args)) {
+    args[[base_idx[[1L]] + 1L]]
+} else {
+    NULL
+}
 
-if (!length(staged)) {
+git_args <- if (!is.null(base_ref)) {
+    c("diff", "--name-only", sprintf("%s...HEAD", base_ref))
+} else {
+    c("diff", "--cached", "--name-only")
+}
+
+changed <- system2("git", git_args, stdout = TRUE, stderr = TRUE)
+status <- attr(changed, "status")
+if (!is.null(status) && !identical(status, 0L)) {
+    message(paste(changed, collapse = "\n"))
+    quit(status = 1)
+}
+
+if (!length(changed)) {
     quit(status = 0)
 }
 
@@ -23,15 +39,19 @@ relevant <- grepl(
         "^DESCRIPTION$",
         "^tools/standalone/"
     ), collapse = "|"),
-    staged
+    changed
 )
 
-if (any(relevant) && !news %in% staged) {
+if (any(relevant) && !news %in% changed) {
+    scope_msg <- if (!is.null(base_ref)) {
+        sprintf("changed since %s, but %s was not updated.", base_ref, news)
+    } else {
+        sprintf("changed, but %s is not staged.", news)
+    }
     message(
-        "Schema/standalone-related files changed, but ",
-        news,
-        " is not staged.\n",
-        "Update the standalone changelog, or commit with ",
+        "Schema/standalone-related files ",
+        scope_msg,
+        "\nUpdate the standalone changelog, or commit with ",
         "SCHEMATE_SKIP_STANDALONE_NEWS=1 if this change should not be recorded."
     )
     quit(status = 1)

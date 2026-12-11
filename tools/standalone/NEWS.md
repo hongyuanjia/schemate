@@ -1,5 +1,12 @@
 # Standalone Changelog
 
+## 2026-12-11
+- Unify `checkmate` argument normalization helpers in `schema-utils.R` and
+  derive JSON Schema detection keys from `SCHEMA_SPEC_KEYWORDS`.
+- Verify export-pruned standalone import + validation in
+  `tools/standalone/test-local.R` and support `--base <ref>` in
+  `tools/standalone/check-news.R`.
+
 ## 2026-12-08
 - Add bidirectional JSON Schema (Draft 2020-12) import and export via
   `from_json_schema()` and `to_json_schema()`.

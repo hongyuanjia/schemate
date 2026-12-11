@@ -1712,3 +1712,289 @@ test_that("order-independent keys sets and doubly-bounded numbers emit zero x-sc
     expect_false(schema_validate(upper_only_arr, c(1, -Inf), mode = "test"))
     expect_false(schema_validate(upper_only_arr, c(1, 11), mode = "test"))
 })
+
+test_that("table-driven round-trip matrix holds across representation, extensions, and serialization", {
+    skip_if_not_installed("jsonlite")
+
+    t0 <- as.POSIXct("2026-06-01 12:30:45.25", tz = "UTC")
+    t1 <- as.POSIXct("2026-12-31 23:59:59.5", tz = "UTC")
+
+    cases <- list(
+        pure_bounded_object = list(
+            doc = schema_doc(list(
+                check = list(kind = "list"),
+                keys = list(
+                    type = "named",
+                    must.include = c("lat", "id"),
+                    subset.of = c("lon", "lat", "tags", "id")
+                ),
+                fields = list(
+                    id = list(check = list(kind = "int", lower = 1L)),
+                    lat = list(check = list(kind = "number", lower = -90, upper = 90)),
+                    lon = list(check = list(kind = "number", lower = -180, upper = 360)),
+                    tags = list(check = list(kind = "character", any.missing = FALSE, unique = TRUE))
+                )
+            )),
+            pure_r = TRUE,
+            pure_json = FALSE,
+            expect_zero_ext_r = TRUE,
+            good = list(
+                list(id = 1L, lat = 29.56, lon = 106.55, tags = c("a", "b")),
+                list(id = 2L, lat = 0)
+            ),
+            bad = list(
+                list(id = 0L, lat = 0),
+                list(id = 1L, lat = 95),
+                list(id = 1L, lat = Inf),
+                list(id = 1L, lat = 10, extra = TRUE)
+            )
+        ),
+        pure_nullable_enum = list(
+            doc = schema_doc(list(
+                check = list(kind = "choice", choices = c("auto", "manual"), null.ok = TRUE)
+            )),
+            pure_r = TRUE,
+            pure_json = TRUE,
+            expect_zero_ext_r = TRUE,
+            good = list("auto", "manual", NULL),
+            bad = list("other", 1L, TRUE)
+        ),
+        pure_nested_tuple_and_rest = list(
+            doc = schema_doc(list(
+                check = list(kind = "list", min.len = 2L, max.len = 2L),
+                keys = list(type = "unnamed"),
+                positions = list(
+                    list(check = list(kind = "string", min.chars = 1L)),
+                    list(check = list(kind = "number", finite = TRUE))
+                )
+            )),
+            pure_r = TRUE,
+            pure_json = TRUE,
+            expect_zero_ext_r = TRUE,
+            good = list(list("k", 1.5), list("x", -10)),
+            bad = list(list("k"), list("k", Inf), list("k", 1.5, "extra"))
+        ),
+        r_count_and_groups = list(
+            doc = schema_doc(list(
+                version = "2.0.0",
+                check = list(kind = "list"),
+                keys = list(type = "named", must.include = c("n", "a", "b")),
+                fields = list(
+                    n = list(check = list(kind = "count", positive = TRUE))
+                ),
+                groups = list(
+                    list(names = c("a", "b"), check = list(kind = "string", min.chars = 1L))
+                )
+            )),
+            pure_r = TRUE,
+            pure_json = TRUE,
+            expect_zero_ext_r = FALSE,
+            good = list(list(n = 1L, a = "x", b = "y")),
+            bad = list(list(n = 0L, a = "x", b = "y"), list(n = 1L, a = "", b = "y"))
+        ),
+        r_posixct_and_df = list(
+            doc = schema_doc(list(
+                check = list(kind = "list"),
+                keys = list(type = "named", must.include = c("ts", "df", "bare")),
+                fields = list(
+                    ts = list(check = list(kind = "posixct", lower = t0, upper = t1)),
+                    df = list(
+                        check = list(kind = "data_frame", min.rows = 1L),
+                        fields = list(v = list(check = list(kind = "double", any.missing = FALSE)))
+                    ),
+                    bare = list(check = list(kind = "list"))
+                )
+            )),
+            pure_r = FALSE,
+            pure_json = FALSE,
+            expect_zero_ext_r = FALSE,
+            good = list(
+                list(ts = t0 + 10, df = data.frame(v = c(1.5, 2.5)), bare = list(a = 1L, 2L))
+            ),
+            bad = list(
+                list(ts = t0 - 1, df = data.frame(v = 1.5), bare = list()),
+                list(ts = t0 + 10, df = data.frame(v = numeric(0)), bare = list())
+            )
+        ),
+        r_default_na_vector_and_ordered_keys = list(
+            doc = schema_doc(list(
+                check = list(kind = "list"),
+                keys = list(identical.to = c("first", "second")),
+                fields = list(
+                    first = list(check = list(kind = "character")),
+                    second = list(check = list(kind = "list", len = 1L), keys = list(type = "unnamed"), rest = list(check = list(kind = "character", any.missing = FALSE)))
+                )
+            )),
+            pure_r = FALSE,
+            pure_json = FALSE,
+            expect_zero_ext_r = FALSE,
+            good = list(list(first = c("a", NA_character_), second = list(c("x", "y")))),
+            bad = list(list(second = list("x"), first = "a"), list(first = "a", second = list()))
+        )
+    )
+
+    for (case_name in names(cases)) {
+        cs <- cases[[case_name]]
+        doc <- cs$doc
+
+        for (rep_mode in c("r", "json")) {
+            # 1. extensions = TRUE: in-memory, default jsonlite::toJSON (null = "list"), and schema_write/read
+            js <- to_json_schema(doc, representation = rep_mode, extensions = TRUE)
+            if (identical(rep_mode, "r") && isTRUE(cs$expect_zero_ext_r)) {
+                expect_false(has_x_schemate(js), info = paste(case_name, rep_mode, "zero x-schemate"))
+            }
+
+            doc_mem <- from_json_schema(js, representation = rep_mode, extensions = TRUE)
+            txt_json <- jsonlite::toJSON(js, auto_unbox = TRUE, null = "null")
+            doc_json <- from_json_schema(
+                jsonlite::fromJSON(txt_json, simplifyVector = FALSE, simplifyDataFrame = FALSE, simplifyMatrix = FALSE),
+                representation = rep_mode,
+                extensions = TRUE
+            )
+
+            tmp <- tempfile(fileext = ".schema.json")
+            on.exit(unlink(tmp), add = TRUE)
+            schema_write(doc, tmp, format = "json_schema", representation = rep_mode, extensions = TRUE)
+            doc_file <- schema_read(tmp, representation = rep_mode, extensions = TRUE)
+
+            for (restored in list(doc_mem, doc_json, doc_file)) {
+                expect_identical(restored@version, doc@version, info = paste(case_name, rep_mode))
+                for (g in cs$good) {
+                    expect_true(schema_validate(restored, g, mode = "test"), info = paste(case_name, rep_mode, "good"))
+                }
+                for (b in cs$bad) {
+                    expect_false(schema_validate(restored, b, mode = "test"), info = paste(case_name, rep_mode, "bad"))
+                }
+            }
+
+            # 2. extensions = FALSE: strict pure Draft 2020-12 contract
+            expect_pure <- if (identical(rep_mode, "r")) cs$pure_r else cs$pure_json
+            if (expect_pure) {
+                js_pure <- to_json_schema(doc, representation = rep_mode, extensions = FALSE)
+                expect_false(has_x_schemate(js_pure), info = paste(case_name, rep_mode, "pure zero x-schemate"))
+                doc_pure <- from_json_schema(js_pure, representation = rep_mode, extensions = FALSE)
+                for (g in cs$good) {
+                    expect_true(schema_validate(doc_pure, g, mode = "test"), info = paste(case_name, rep_mode, "pure good"))
+                }
+                for (b in cs$bad) {
+                    expect_false(schema_validate(doc_pure, b, mode = "test"), info = paste(case_name, rep_mode, "pure bad"))
+                }
+            } else {
+                expect_error(
+                    to_json_schema(doc, representation = rep_mode, extensions = FALSE),
+                    info = paste(case_name, rep_mode, "pure should error")
+                )
+            }
+        }
+    }
+})
+
+test_that("realistic multi-section workflow fixture keeps minimal x-schemate and validates cleanly", {
+    skip_if_not_installed("jsonlite")
+
+    count_x_schemate <- function(x) {
+        if (!is.list(x)) return(0L)
+        nms <- names(x)
+        n <- if (!is.null(nms) && "x-schemate" %in% nms) 1L else 0L
+        for (i in seq_along(x)) {
+            if (!is.null(nms) && identical(nms[[i]], "x-schemate")) next
+            n <- n + count_x_schemate(x[[i]])
+        }
+        n
+    }
+
+    workflow_doc <- schema_doc(list(
+        `$defs` = list(
+            site_entry = list(
+                check = list(kind = "list"),
+                keys = list(
+                    type = "named",
+                    must.include = c("id", "source"),
+                    subset.of = c("source", "id", "lon", "lat", "label")
+                ),
+                fields = list(
+                    id = list(check = list(kind = "string", min.chars = 1L)),
+                    source = list(check = list(kind = "string", min.chars = 1L)),
+                    lon = list(check = list(kind = "number", lower = -180, upper = 360)),
+                    lat = list(check = list(kind = "number", lower = -90, upper = 90)),
+                    label = list(check = list(kind = "string", min.chars = 1L))
+                )
+            ),
+            step_spec = list(
+                check = list(kind = "list"),
+                keys = list(
+                    type = "named",
+                    must.include = c("scale", "method"),
+                    subset.of = c("scale", "method", "options")
+                ),
+                fields = list(
+                    scale = list(check = list(kind = "choice", choices = c("monthly", "daily", "hourly"))),
+                    method = list(check = list(kind = "string", min.chars = 1L)),
+                    options = list(check = list(kind = "list"), keys = list(type = "named"))
+                )
+            )
+        ),
+        check = list(kind = "list"),
+        keys = list(
+            type = "named",
+            must.include = c("version", "sites", "scenarios", "dir"),
+            subset.of = c("dir", "version", "scenarios", "steps", "timeout", "sites")
+        ),
+        fields = list(
+            version = list(check = list(kind = "count", positive = TRUE)),
+            sites = list(
+                check = list(kind = "list", min.len = 1L),
+                keys = list(type = "unnamed"),
+                rest = list(`$ref` = "#/$defs/site_entry")
+            ),
+            scenarios = list(check = list(kind = "character", min.len = 1L, any.missing = FALSE, unique = TRUE)),
+            steps = list(
+                any = list(
+                    list(`$ref` = "#/$defs/step_spec"),
+                    list(
+                        check = list(kind = "list", min.len = 1L),
+                        keys = list(type = "unnamed"),
+                        rest = list(`$ref` = "#/$defs/step_spec")
+                    )
+                )
+            ),
+            timeout = list(check = list(kind = "number", lower = 0, finite = TRUE)),
+            dir = list(check = list(kind = "string", min.chars = 1L))
+        )
+    ))
+
+    # Only `version` (count -> int) needs x-schemate; reordered subset.of and doubly-bounded lon/lat emit zero noise
+    js_ext <- to_json_schema(workflow_doc, representation = "r", extensions = TRUE)
+    expect_identical(count_x_schemate(js_ext), 1L)
+
+    # Pure Draft 2020-12 export also passes with zero x-schemate
+    js_pure <- to_json_schema(workflow_doc, representation = "r", extensions = FALSE)
+    expect_identical(count_x_schemate(js_pure), 0L)
+
+    tmp <- tempfile(fileext = ".schema.json")
+    on.exit(unlink(tmp), add = TRUE)
+    schema_write(workflow_doc, tmp, format = "json_schema", representation = "r", extensions = FALSE)
+    restored <- schema_flatten(schema_read(tmp))
+
+    good_cfg <- list(
+        version = 1L,
+        sites = list(list(id = "s1", source = "a.epw", lon = 106.55, lat = 29.56)),
+        scenarios = c("ssp245", "ssp585"),
+        steps = list(list(scale = "daily", method = "morph")),
+        timeout = 30,
+        dir = "/tmp/out"
+    )
+    expect_true(schema_validate(restored, good_cfg, mode = "test"))
+
+    bad_lat <- good_cfg
+    bad_lat$sites[[1L]]$lat <- 120
+    expect_false(schema_validate(restored, bad_lat, mode = "test"))
+
+    bad_inf <- good_cfg
+    bad_inf$timeout <- Inf
+    expect_false(schema_validate(restored, bad_inf, mode = "test"))
+
+    bad_extra <- good_cfg
+    bad_extra$unknown <- TRUE
+    expect_false(schema_validate(restored, bad_extra, mode = "test"))
+})

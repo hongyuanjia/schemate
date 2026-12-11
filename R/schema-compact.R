@@ -1,30 +1,5 @@
 #' @include schema-doc.R
 
-schema_compact__normalize_checkmate_args <- function(fun, args) {
-    if (!length(args)) {
-        return(list())
-    }
-
-    defaults <- as.list(formals(fun))
-    matched <- match.call(
-        definition = fun,
-        call = as.call(c(list(quote(check), quote(.x)), args)),
-        expand.dots = TRUE
-    )
-    matched <- as.list(matched)[-1L]
-    matched$x <- NULL
-
-    out <- list()
-    for (name in names(matched)) {
-        if (name %in% names(defaults) && identical(matched[[name]], defaults[[name]])) {
-            next
-        }
-        out[[name]] <- matched[[name]]
-    }
-
-    out
-}
-
 schema_compact__normalize_check_args <- function(kind, args) {
     fun <- tryCatch(
         schema_utils__checkmate_fun(kind),
@@ -34,7 +9,7 @@ schema_compact__normalize_check_args <- function(kind, args) {
         return(args)
     }
 
-    schema_compact__normalize_checkmate_args(fun, args)
+    schema_utils__normalize_checkmate_args(fun, args)
 }
 
 schema_compact__normalize_check_rule <- function(x) {
@@ -51,16 +26,12 @@ schema_compact__normalize_check_rule <- function(x) {
     )
 }
 
-schema_compact__normalize_names_args <- function(args) {
-    schema_compact__normalize_checkmate_args(checkmate::check_names, args)
-}
-
 schema_compact__normalize_names_rule <- function(x) {
     if (!is.list(x)) {
         return(x)
     }
 
-    schema_compact__normalize_names_args(x)
+    schema_utils__normalize_names_args(x)
 }
 
 schema_compact__normalize_schema_list <- function(x) {
@@ -167,8 +138,8 @@ S7::method(schema_compact__same, list(SchemaRuleNames, SchemaRuleNames)) <- func
     }
 
     identical(
-        schema_compact__normalize_names_args(x@args),
-        schema_compact__normalize_names_args(y@args)
+        schema_utils__normalize_names_args(x@args),
+        schema_utils__normalize_names_args(y@args)
     )
 }
 S7::method(schema_compact__same, list(SchemaBindingExactCmpt, SchemaBindingExactCmpt)) <- function(x, y) {

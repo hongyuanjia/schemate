@@ -79,4 +79,40 @@ if (requireNamespace("devtools", quietly = TRUE)) {
     source(file.path(target_pkg, "R", "import-standalone-schema.R"), chdir = TRUE)
 }
 
+# Verify pruning the JSON Schema export section leaves import + validation working
+bundle_lines <- readLines(standalone_file, warn = FALSE)
+sec_idx <- grep("^# -{20} ", bundle_lines)
+sec_names <- sub("^# -{20} ", "", bundle_lines[sec_idx])
+export_pos <- which(sec_names == "schema-json-schema-export.R")
+if (length(export_pos) != 1L) {
+    stop("Standalone bundle is missing the `schema-json-schema-export.R` section.", call. = FALSE)
+}
+export_start <- sec_idx[[export_pos]]
+export_end <- if (export_pos < length(sec_idx)) sec_idx[[export_pos + 1L]] - 1L else length(bundle_lines)
+pruned_file <- tempfile("schemate-pruned-", fileext = ".R")
+on.exit(unlink(pruned_file), add = TRUE)
+writeLines(bundle_lines[-(export_start:export_end)], pruned_file)
+
+pruned_env <- new.env(parent = globalenv())
+sys.source(pruned_file, envir = pruned_env)
+if (exists("to_json_schema", envir = pruned_env, inherits = FALSE)) {
+    stop("Pruned standalone unexpectedly retained `to_json_schema()`.", call. = FALSE)
+}
+pruned_doc <- pruned_env$from_json_schema(list(
+    type = "object",
+    required = list("id"),
+    properties = list(
+        id = list(type = "integer", minimum = 1L),
+        tags = list(type = "array", items = list(type = "string"), uniqueItems = TRUE)
+    ),
+    additionalProperties = FALSE
+))
+pruned_flat <- pruned_env$schema_flatten(pruned_doc)
+if (!isTRUE(pruned_env$schema_validate(pruned_flat, list(id = 1L, tags = c("a", "b")), mode = "test"))) {
+    stop("Pruned standalone failed valid JSON Schema payload check.", call. = FALSE)
+}
+if (isTRUE(pruned_env$schema_validate(pruned_flat, list(id = 1L, extra = TRUE), mode = "test"))) {
+    stop("Pruned standalone unexpectedly passed invalid JSON Schema payload check.", call. = FALSE)
+}
+
 message("Standalone local test passed.")

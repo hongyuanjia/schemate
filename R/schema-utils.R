@@ -54,6 +54,46 @@ schema_utils__checkmate_args <- function(kind) {
     schema_utils__formal_args(schema_utils__checkmate_fun(kind))[-1L]
 }
 
+schema_utils__normalize_checkmate_args <- function(fun, args) {
+    if (!length(args)) {
+        return(list())
+    }
+
+    defaults <- as.list(formals(fun))
+    matched <- match.call(
+        definition = fun,
+        call = as.call(c(list(quote(check), quote(.x)), args)),
+        expand.dots = TRUE
+    )
+    matched <- as.list(matched)[-1L]
+    matched$x <- NULL
+
+    out <- list()
+    for (name in names(matched)) {
+        if (name %in% names(defaults) && !identical(defaults[[name]], quote(expr = ))) {
+            def_expr <- defaults[[name]]
+            if (identical(matched[[name]], def_expr)) {
+                next
+            }
+            def_val <- tryCatch(eval(def_expr, envir = environment(fun)), error = function(e) NULL)
+            if (!is.null(def_val) && identical(matched[[name]], def_val)) {
+                next
+            }
+        }
+        out[[name]] <- matched[[name]]
+    }
+
+    out
+}
+
+schema_utils__normalize_check_args <- function(kind, args) {
+    schema_utils__normalize_checkmate_args(schema_utils__checkmate_fun(kind), args)
+}
+
+schema_utils__normalize_names_args <- function(args) {
+    schema_utils__normalize_checkmate_args(checkmate::check_names, args)
+}
+
 schema_utils__checkmate_validator <- function(check, ..., label = NULL) {
     checkmate::assert_function(check)
 

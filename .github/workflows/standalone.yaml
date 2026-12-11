@@ -3,14 +3,14 @@ name: standalone
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,11 +24,41 @@ jobs:
             any::devtools
             any::desc
 
-      - name: Check standalone changelog
-        run: Rscript tools/standalone/check-news.R
+      - name: Check non-script file modes
+        run: Rscript tools/check-filemodes.R --all
+
+      - name: Check standalone changelog (PR)
+        if: github.event_name == 'pull_request'
+        run: Rscript tools/standalone/check-news.R --base origin/${{ github.base_ref }}
+
+      - name: Check standalone changelog (push)
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        run: Rscript tools/standalone/check-news.R --base ${{ github.event.before }}
 
       - name: Generate and test standalone
         run: Rscript tools/standalone/test-local.R --out-dir standalone-build
+
+  publish:
+    needs: verify
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: r-lib/actions/setup-r@v2
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: |
+            any::devtools
+            any::desc
+
+      - name: Generate standalone bundle
+        run: Rscript tools/standalone/generate.R --out-dir standalone-build
 
       - name: Publish standalone branch
         env:
