@@ -84,19 +84,7 @@ SCHEMA_JSON_SCHEMA_DETECT_KEYS <- setdiff(
     SCHEMA_JSON_SCHEMA_SHARED_KEYS
 )
 
-SCHEMA_JSON_SCHEMA_SCHEMATE_KEYS <- c(
-    "version",
-    "check",
-    "fields",
-    "groups",
-    "patterns",
-    "positions",
-    "rest",
-    "keys",
-    "all",
-    "any",
-    "one"
-)
+SCHEMA_JSON_SCHEMA_SCHEMATE_KEYS <- setdiff(SCHEMA_SPEC_KEYWORDS, SCHEMA_JSON_SCHEMA_SHARED_KEYS)
 
 SCHEMA_JSON_SCHEMA_TYPES <- c("string", "number", "integer", "boolean", "null", "object", "array")
 SCHEMA_JSON_SCHEMA_STRING_KEYWORDS <- c("minLength", "maxLength", "pattern")
@@ -304,46 +292,6 @@ schema_json_schema__extract_string_array <- function(x, keyword, path, unique = 
         )
     }
     out
-}
-
-schema_json_schema__normalize_checkmate_args <- function(fun, args) {
-    if (!length(args)) {
-        return(list())
-    }
-
-    defaults <- as.list(formals(fun))
-    matched <- match.call(
-        definition = fun,
-        call = as.call(c(list(quote(check), quote(.x)), args)),
-        expand.dots = TRUE
-    )
-    matched <- as.list(matched)[-1L]
-    matched$x <- NULL
-
-    out <- list()
-    for (name in names(matched)) {
-        if (name %in% names(defaults) && !identical(defaults[[name]], quote(expr = ))) {
-            def_expr <- defaults[[name]]
-            if (identical(matched[[name]], def_expr)) {
-                next
-            }
-            def_val <- tryCatch(eval(def_expr, envir = environment(fun)), error = function(e) NULL)
-            if (!is.null(def_val) && identical(matched[[name]], def_val)) {
-                next
-            }
-        }
-        out[[name]] <- matched[[name]]
-    }
-
-    out
-}
-
-schema_json_schema__normalize_check_args <- function(kind, args) {
-    schema_json_schema__normalize_checkmate_args(schema_utils__checkmate_fun(kind), args)
-}
-
-schema_json_schema__normalize_names_args <- function(args) {
-    schema_json_schema__normalize_checkmate_args(checkmate::check_names, args)
 }
 
 schema_json_schema__detect_node_formats <- function(x, allow_shorthand = FALSE) {

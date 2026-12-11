@@ -53,8 +53,8 @@ schema_json_schema__same_rule_check <- function(x, y) {
     if (!identical(x@kind, y@kind)) {
         return(FALSE)
     }
-    ax <- schema_json_schema__normalize_check_args(x@kind, x@args)
-    ay <- schema_json_schema__normalize_check_args(y@kind, y@args)
+    ax <- schema_utils__normalize_check_args(x@kind, x@args)
+    ay <- schema_utils__normalize_check_args(y@kind, y@args)
     schema_json_schema__arg_lists_equivalent(ax, ay)
 }
 
@@ -64,8 +64,8 @@ schema_json_schema__same_rule_names <- function(x, y) {
     if (is.null(x) || is.null(y)) {
         return(is.null(x) && is.null(y))
     }
-    ax <- schema_json_schema__normalize_names_args(x@args)
-    ay <- schema_json_schema__normalize_names_args(y@args)
+    ax <- schema_utils__normalize_names_args(x@args)
+    ay <- schema_utils__normalize_names_args(y@args)
     if (length(ax) != length(ay)) {
         return(FALSE)
     }
@@ -347,7 +347,7 @@ schema_json_schema__check_pure_args <- function(kind, norm_args, allowed_args, p
 
 schema_json_schema__export_leaf_std <- function(node, path, ctx) {
     kind <- node@value@kind
-    args <- schema_json_schema__normalize_check_args(kind, node@value@args)
+    args <- schema_utils__normalize_check_args(kind, node@value@args)
     null_ok <- isTRUE(args$null.ok)
     extensions <- ctx$extensions
     representation <- ctx$representation
@@ -578,7 +578,7 @@ schema_json_schema__export_leaf <- function(node, path, ctx) {
 
 schema_json_schema__export_container <- function(node, path, ctx) {
     kind <- node@value@kind
-    args <- schema_json_schema__normalize_check_args(kind, node@value@args)
+    args <- schema_utils__normalize_check_args(kind, node@value@args)
     null_ok <- isTRUE(args$null.ok)
     extensions <- ctx$extensions
     representation <- ctx$representation
@@ -590,7 +590,7 @@ schema_json_schema__export_container <- function(node, path, ctx) {
         )
     }
 
-    name_args <- if (is.null(node@name)) list() else schema_json_schema__normalize_names_args(node@name@args)
+    name_args <- if (is.null(node@name)) list() else schema_utils__normalize_names_args(node@name@args)
     raw_name_args <- if (is.null(node@name)) list() else node@name@args
     name_type <- schema_spec__name_type(node@name)
 
