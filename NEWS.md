@@ -16,7 +16,8 @@
 3. Validate `int` and `integerish` rules as exact finite mathematical integers
    by default (`tol = 0`), supporting >32-bit integers (exact IEEE-754 integers
    up to `±(2^53 - 1)`) for Draft 2020-12 JSON Schema `"integer"` compatibility
-   while honoring explicit positive `tol` values.
+   while honoring explicit positive `tol` values,
+   [#6](https://github.com/hongyuanjia/schemate/pull/6).
 
 # schemate 0.1.1
 
