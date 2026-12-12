@@ -308,21 +308,18 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
         expect_false(schema_validate(int64_vec, fake_int64, mode = "test"))
     }
 
-    # integer64 bounds in int/integerish rules must error with path and argument name
-    int64_bound_doc <- schema_doc(list(
-        check = list(kind = "list"),
-        fields = list(
-            size = list(check = list(kind = "int", lower = structure(1.591496843223e-314, class = "integer64"))),
-            sizes = list(check = list(kind = "integerish", upper = structure(1.591496843223e-314, class = "integer64")))
-        )
-    ))
+    # integer64 parameters in int/integerish rules are rejected at schema construction
     expect_error(
-        schema_validate(int64_bound_doc, list(size = 2147483648), name = "payload"),
-        "payload\\$size.*invalid `lower` argument.*integer64"
+        schema_doc(list(check = list(kind = "int", lower = structure(1.591496843223e-314, class = "integer64")))),
+        "lower.*integer64"
     )
     expect_error(
-        schema_validate(int64_bound_doc, list(sizes = c(1, 2)), name = "payload"),
-        "payload\\$sizes.*invalid `upper` argument.*integer64"
+        schema_doc(list(check = list(kind = "integerish", upper = structure(1.591496843223e-314, class = "integer64")))),
+        "upper.*integer64"
+    )
+    expect_error(
+        schema_doc(list(check = list(kind = "int", tol = structure(1.591496843223e-314, class = "integer64")))),
+        "tol.*integer64"
     )
 
     # Numeric S3 objects with strict Ops + subsetting, custom is.na(), and custom length() behave safely
@@ -407,20 +404,23 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
     expect_true(schema_validate(vec_na_ok, NULL, mode = "test"))
     expect_false(schema_validate(vec_na_ok, c(NA_real_, 3221225472.5), mode = "test"))
 
-    # Compacting distinguishes exact tol = 0 from non-zero tol = sqrt(.Machine$double.eps) and invalid Date tol
+    # Compacting distinguishes exact tol = 0 from non-zero tol, invalid Date tol, and explicit NULL tol
     cmp_doc <- schema_doc(list(
         check = list(kind = "list"),
         fields = list(
             a = list(check = list(kind = "int")),
             b = list(check = list(kind = "int", tol = 0)),
             c = list(check = list(kind = "int", tol = sqrt(.Machine$double.eps))),
-            d = list(check = list(kind = "int", tol = as.Date("1970-01-01")))
+            d = list(check = list(kind = "int", tol = as.Date("1970-01-01"))),
+            e = list(check = list(kind = "int", tol = NULL))
         )
     ))
     compacted <- schema_compact(cmp_doc)
-    expect_equal(length(compacted@root@exact), 3L)
+    expect_equal(length(compacted@root@exact), 4L)
     expect_equal(compacted@root@exact[[1L]]@keys, c("a", "b"))
     expect_equal(compacted@root@exact[[2L]]@keys, "c")
     expect_equal(compacted@root@exact[[3L]]@keys, "d")
+    expect_equal(compacted@root@exact[[4L]]@keys, "e")
     expect_error(schema_validate(compacted, list(d = 1L), name = "payload"), "payload\\$d.*invalid `tol` argument")
+    expect_error(schema_validate(compacted, list(e = 1L), name = "payload"), "payload\\$e.*invalid `tol` argument")
 })

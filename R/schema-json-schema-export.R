@@ -243,18 +243,33 @@ schema_json_schema__apply_number_args <- function(out, args, is_int, path = "$",
         arg_nm <- pair[[1L]]
         kw_nm <- pair[[2L]]
         val <- args[[arg_nm]]
-        if (inherits(val, "integer64")) {
+        if (is.null(val)) {
+            next
+        }
+        # Infinite numeric bounds represent unbounded sides in checkmate and map
+        # to omitted JSON Schema `minimum`/`maximum`.
+        if (schema_utils__is_allowed_numeric_class(val) && checkmate::test_number(val) && !is.finite(val)) {
+            next
+        }
+        # Reject non-finite/non-numeric bounds (e.g. `integer64`, `Date`) in pure
+        # export; under `extensions = TRUE`, omit the invalid standard keyword so
+        # `x-schemate` preserves the original rule without emitting invalid JSON.
+        if (!schema_utils__is_finite_number(val)) {
             if (!extensions) {
                 schema_json_schema__export_error(
                     path,
-                    sprintf("Bound `%s` of class `integer64` cannot be exported as a JSON number.", arg_nm)
+                    sprintf(
+                        "Bound `%s` of class `%s` cannot be exported as a JSON number.",
+                        arg_nm,
+                        paste(class(val), collapse = "/")
+                    )
                 )
             }
             next
         }
-        if (!is.null(val) && is.finite(val)) {
-            out[[kw_nm]] <- if (is_int) schema_json_schema__to_safe_int(val) else val
-        }
+        # Strip attributes (e.g. `AsIs` from `I()`) so jsonlite never boxes the bound as a JSON array.
+        plain_val <- as.double(if (is.object(val)) unclass(val) else val)
+        out[[kw_nm]] <- if (is_int) schema_json_schema__to_safe_int(plain_val) else plain_val
     }
     out
 }

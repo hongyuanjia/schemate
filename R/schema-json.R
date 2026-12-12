@@ -110,6 +110,8 @@ schema_write <- function(
         as.list(x)
     }
 
+    # Preserve full IEEE-754 double precision (`digits = I(17)`) so >32-bit
+    # bounds, fractional bounds, and small `tol` values round-trip bit-exactly.
     jsonlite::write_json(
         payload,
         path,

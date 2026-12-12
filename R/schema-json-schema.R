@@ -670,7 +670,7 @@ schema_json_schema__scalar_to_node <- function(val, preferred_types = NULL, desc
         use_int <- if (!is.null(preferred_types)) {
             ("integer" %in% preferred_types) && !("number" %in% preferred_types)
         } else {
-            is.integer(val)
+            schema_json_schema__is_whole_number(val)
         }
         kind <- if (use_int) "int" else "number"
         bound <- if (use_int) schema_json_schema__to_safe_int(val) else val

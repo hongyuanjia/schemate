@@ -2132,7 +2132,7 @@ test_that("Draft 2020-12 integer supports >32-bit mathematical integers across s
 
     const_untyped <- from_json_schema(list(const = 9007199254740991))
     expect_both(const_untyped, list(9007199254740991), TRUE)
-    expect_both(const_untyped, list(9007199254740990, 9007199254740992, NULL), FALSE)
+    expect_both(const_untyped, list(9007199254740990, 9007199254740992, as.POSIXct(9007199254740991, origin = "1970-01-01", tz = "UTC"), NULL), FALSE)
 
     enum_typed <- from_json_schema(list(type = "integer", enum = list(0L, 3221225472, 9007199254740991)))
     expect_both(enum_typed, list(0L, 0, 3221225472, 9007199254740991), TRUE)
@@ -2172,24 +2172,21 @@ test_that("Draft 2020-12 integer supports >32-bit mathematical integers across s
     expect_true(schema_validate(tol_rt, 1 + 1e-9, mode = "test"))
     expect_false(schema_validate(from_json_schema(tol_js, extensions = FALSE), 1 + 1e-9, mode = "test"))
 
-    # Invalid non-numeric tol (e.g. Date epoch 0) and integer64 bounds are rejected under extensions = FALSE
+    # Invalid non-numeric tol / bounds (e.g. Date) are rejected under extensions = FALSE;
+    # AsIs-wrapped numeric bounds are unwrapped to plain JSON numbers.
     expect_error(
         to_json_schema(schema_doc(list(check = list(kind = "int", tol = as.Date("1970-01-01")))), extensions = FALSE)
     )
     expect_error(
-        to_json_schema(
-            schema_doc(list(check = list(kind = "int", lower = structure(0, class = "integer64")))),
-            extensions = FALSE
-        ),
-        "integer64"
+        to_json_schema(schema_doc(list(check = list(kind = "int", lower = as.Date("1970-01-01")))), extensions = FALSE),
+        "Date"
     )
-    expect_error(
-        to_json_schema(
-            schema_doc(list(check = list(kind = "integerish", any.missing = FALSE, upper = structure(0, class = "integer64")))),
-            extensions = FALSE
-        ),
-        "integer64"
+    asis_js <- to_json_schema(
+        schema_doc(list(check = list(kind = "int", lower = I(3221225472)))),
+        extensions = FALSE
     )
+    expect_identical(asis_js$minimum, 3221225472)
+    expect_false(inherits(asis_js$minimum, "AsIs"))
 })
 
 test_that("schema_write() and schema_read() preserve >32-bit integer bounds and explicit tol precision", {

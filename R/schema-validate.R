@@ -148,7 +148,7 @@ schema_validate__type_error <- function(expected, x, null_ok = FALSE) {
 # Resolve `tol` using the shared default override and include schema path on invalid args.
 schema_validate__extract_tol <- function(kind, args, path) {
     tol <- if ("tol" %in% names(args)) args$tol else schema_utils__check_default_overrides(kind)$tol
-    if (!schema_utils__is_real_numeric(tol)) {
+    if (!schema_utils__is_allowed_numeric_class(tol)) {
         stop(
             sprintf("%s: invalid `tol` argument: %s", path, schema_validate__type_error("number", tol)),
             call. = FALSE
@@ -190,7 +190,7 @@ schema_validate__assert_bounds <- function(args, path) {
 # 'number'/'numeric' label to match integerish diagnostics.
 schema_validate__check_whole_base <- function(x, args, check_fun, from_type, expected_type, path) {
     schema_validate__assert_bounds(args, path)
-    if (!schema_utils__is_real_numeric(x)) {
+    if (!schema_utils__is_allowed_numeric_class(x)) {
         return(schema_validate__type_error(expected_type, x, null_ok = isTRUE(args$null.ok)))
     }
 

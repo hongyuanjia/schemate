@@ -61,16 +61,16 @@ SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
     integerish = list(tol = 0)
 )
 
-# Check that an object can be treated as a real R numeric value (excluding
-# bit-packed `integer64` and non-numeric S3 objects such as Date/POSIXt/difftime).
-schema_utils__is_real_numeric <- function(x) {
+# Check that `x` does not carry a disallowed numeric-like S3 class (such as
+# bit-packed `integer64` or non-numeric S3 classes like Date/POSIXt/difftime).
+schema_utils__is_allowed_numeric_class <- function(x) {
     !inherits(x, "integer64") && !(is.object(x) && !is.numeric(x))
 }
 
 # Check that `x` is a single finite real numeric scalar (rejecting `integer64`
 # and non-numeric S3 classes).
 schema_utils__is_finite_number <- function(x) {
-    schema_utils__is_real_numeric(x) && checkmate::test_number(x, finite = TRUE)
+    schema_utils__is_allowed_numeric_class(x) && checkmate::test_number(x, finite = TRUE)
 }
 
 # Element-wise whole-number predicate without 32-bit INT_MAX cap: uses exact
@@ -80,7 +80,7 @@ schema_utils__is_finite_number <- function(x) {
 # vectors so custom `Ops` methods (such as `units`) cannot error during
 # tolerance comparisons.
 schema_utils__is_whole_number <- function(x, tol = 0) {
-    if (!schema_utils__is_real_numeric(x)) {
+    if (!schema_utils__is_allowed_numeric_class(x)) {
         return(rep(FALSE, length(x)))
     }
     if (is.object(x)) {
@@ -136,13 +136,13 @@ schema_utils__normalize_checkmate_args <- function(fun, args, default_overrides 
             if (identical(val, def_val)) {
                 next
             }
-            if (schema_utils__is_real_numeric(val) && schema_utils__is_real_numeric(def_val)) {
+            if (schema_utils__is_allowed_numeric_class(val) && schema_utils__is_allowed_numeric_class(def_val)) {
                 raw_val <- if (is.object(val)) unclass(val) else val
                 if (checkmate::test_number(raw_val) && checkmate::test_number(def_val) && raw_val == def_val) {
                     next
                 }
             }
-            out[[name]] <- val
+            out[name] <- list(val)
             next
         }
         if (name %in% names(defaults) && !identical(defaults[[name]], quote(expr = ))) {
