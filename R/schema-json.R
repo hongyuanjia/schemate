@@ -116,7 +116,8 @@ schema_write <- function(
         pretty = pretty,
         auto_unbox = auto_unbox,
         null = "null",
-        na = "null"
+        na = "null",
+        digits = I(17)
     )
 
     invisible(path)

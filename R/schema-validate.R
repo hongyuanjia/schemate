@@ -6,12 +6,14 @@
 #' the same schema, flatten it once with [schema_flatten()] and reuse the
 #' flattened schema.
 #'
-#' `int` and `integerish` check rules validate finite mathematical integers
-#' without R's 32-bit `integer` range cap (supporting exact IEEE-754 integers
-#' up to `+/-(2^53 - 1)` when stored as `double`). By default they require exact
-#' whole numbers (`tol = 0`); supply a positive `tol` explicitly when
-#' floating-point tolerance is desired. Use `kind = "integer"` when strict
-#' 32-bit R `integer` storage mode is required.
+#' `int` and `integerish` check rules validate finite real mathematical integers
+#' (`is.numeric(x)`) without R's 32-bit `integer` range cap (supporting exact
+#' IEEE-754 integers up to `+/-(2^53 - 1)` when stored as `double`). By default
+#' they require exact whole numbers (`tol = 0`); supply a positive `tol`
+#' explicitly when floating-point tolerance is desired. Non-numeric S3 objects
+#' (such as `Date`, `POSIXt`, `difftime`, `factor`) and complex numbers
+#' (including zero-imaginary complex values such as `3+0i`) are rejected. Use
+#' `kind = "integer"` when strict 32-bit R `integer` storage mode is required.
 #'
 #' @param schema A `SchemaDoc`, `SchemaFlat`, or flattened schema node.
 #' @param x Input object to validate.
@@ -129,6 +131,7 @@ schema_validate__branch_result <- function(branch, i, result) {
     sprintf("%s %s", schema_validate__branch_label(branch, i), result)
 }
 
+# Format checkmate-compatible type mismatch messages for custom whole-number checks.
 schema_validate__type_error <- function(expected, x, null_ok = FALSE) {
     actual <- if (is.object(x)) paste(class(x), collapse = "/") else typeof(x)
     sprintf(
@@ -139,14 +142,22 @@ schema_validate__type_error <- function(expected, x, null_ok = FALSE) {
     )
 }
 
-schema_validate__extract_tol <- function(args) {
-    tol <- if ("tol" %in% names(args)) args$tol else 0
-    checkmate::assert_number(tol, lower = 0)
+# Resolve `tol` using the shared default override and include schema path on invalid args.
+schema_validate__extract_tol <- function(kind, args, path) {
+    tol <- if ("tol" %in% names(args)) args$tol else schema_utils__check_default_overrides(kind)$tol
+    res <- checkmate::check_number(tol, lower = 0)
+    if (!isTRUE(res)) {
+        stop(sprintf("%s: invalid `tol` argument: %s", path, res), call. = FALSE)
+    }
     tol
 }
 
+# Shared base check for `int` and `integerish`: reject non-numeric S3 objects
+# (e.g. Date, POSIXt, difftime) that check_number/check_numeric accept via
+# double storage, delegate finite bounds/length/missingness checks to checkmate,
+# and rewrite checkmate's 'number'/'numeric' label to match integerish diagnostics.
 schema_validate__check_whole_base <- function(x, args, check_fun, from_type, expected_type) {
-    if (inherits(x, c("Date", "POSIXt"))) {
+    if (is.object(x) && !is.numeric(x)) {
         return(schema_validate__type_error(expected_type, x, null_ok = isTRUE(args$null.ok)))
     }
 
@@ -165,8 +176,9 @@ schema_validate__check_whole_base <- function(x, args, check_fun, from_type, exp
     TRUE
 }
 
-schema_validate__check_int <- function(x, args) {
-    tol <- schema_validate__extract_tol(args)
+# Scalar whole-number validator (exact by default, >32-bit safe, honors explicit `tol`).
+schema_validate__check_int <- function(x, args, path) {
+    tol <- schema_validate__extract_tol("int", args, path)
     res <- schema_validate__check_whole_base(
         x,
         args,
@@ -185,8 +197,9 @@ schema_validate__check_int <- function(x, args) {
     schema_validate__type_error("single integerish value", x, null_ok = isTRUE(args$null.ok))
 }
 
-schema_validate__check_integerish <- function(x, args) {
-    tol <- schema_validate__extract_tol(args)
+# Vector whole-number validator (exact by default, >32-bit safe, honors explicit `tol`).
+schema_validate__check_integerish <- function(x, args, path) {
+    tol <- schema_validate__extract_tol("integerish", args, path)
     res <- schema_validate__check_whole_base(
         x,
         args,
@@ -219,8 +232,8 @@ schema_validate__check_integerish <- function(x, args) {
 schema_validate__rule <- function(value, x, path) {
     res <- switch(
         value@kind,
-        int = schema_validate__check_int(x, value@args),
-        integerish = schema_validate__check_integerish(x, value@args),
+        int = schema_validate__check_int(x, value@args, path),
+        integerish = schema_validate__check_integerish(x, value@args, path),
         schema_validate__call_check(
             schema_utils__checkmate_fun(value@kind),
             x,

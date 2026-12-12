@@ -54,11 +54,17 @@ schema_utils__checkmate_args <- function(kind) {
     schema_utils__formal_args(schema_utils__checkmate_fun(kind))[-1L]
 }
 
+# Effective schemate validation defaults that differ from checkmate's formals
+# (shared by argument normalization and runtime validation).
 SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
     int = list(tol = 0),
     integerish = list(tol = 0)
 )
 
+# Element-wise whole-number predicate without 32-bit INT_MAX cap: uses exact
+# `x == trunc(x)` when `tol == 0` (matching JSON Schema mathematical integers
+# up to exact IEEE-754 integers +/-(2^53 - 1)) and `abs(x - round(x)) <= tol`
+# when a positive tolerance is explicitly requested.
 schema_utils__is_whole_number <- function(x, tol = 0) {
     if (is.integer(x)) {
         return(!is.na(x))
@@ -100,6 +106,9 @@ schema_utils__normalize_checkmate_args <- function(fun, args, default_overrides 
 
     out <- list()
     for (name in names(matched)) {
+        # Evaluate schemate default overrides before checkmate's formals so that
+        # e.g. `tol = 0` strips as default while `tol = sqrt(.Machine$double.eps)`
+        # is preserved as a non-default explicit tolerance.
         if (name %in% names(default_overrides)) {
             def_val <- default_overrides[[name]]
             val <- matched[[name]]

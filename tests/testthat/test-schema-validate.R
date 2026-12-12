@@ -287,8 +287,11 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
         expect_false(schema_validate(s, Inf, mode = "test"))
         expect_false(schema_validate(s, as.Date("2025-01-01"), mode = "test"))
         expect_false(schema_validate(s, as.POSIXct("2025-01-01", tz = "UTC"), mode = "test"))
+        expect_false(schema_validate(s, as.difftime(1, units = "hours"), mode = "test"))
+        expect_false(schema_validate(s, 3 + 0i, mode = "test"))
         expect_match(schema_validate(s, 3221225472.5, mode = "check", name = "size"), "single integerish value")
         expect_match(schema_validate(s, as.Date("2025-01-01"), mode = "check", name = "size"), "Date")
+        expect_match(schema_validate(s, as.difftime(1, units = "hours"), mode = "check", name = "size"), "difftime")
     }
 
     na_ok_int <- schema_doc(list(check = list(kind = "int", na.ok = TRUE, null.ok = TRUE)))
@@ -302,6 +305,15 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
     expect_true(schema_validate(tol_int, 3221225472, mode = "test"))
     expect_false(schema_validate(tol_int, 12.01, mode = "test"))
 
+    bad_tol_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        fields = list(size = list(check = list(kind = "int", tol = -1)))
+    ))
+    expect_error(
+        schema_validate(bad_tol_doc, list(size = 1L), name = "payload"),
+        "payload\\$size.*invalid `tol` argument"
+    )
+
     vec_doc <- schema_doc(list(
         check = list(kind = "integerish", lower = 0, any.missing = FALSE, unique = TRUE, sorted = TRUE)
     ))
@@ -313,6 +325,8 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
         expect_false(schema_validate(s, c(0, 1e-9), mode = "test"))
         expect_false(schema_validate(s, c(0, 3221225472.5), mode = "test"))
         expect_false(schema_validate(s, as.Date("2025-01-01"), mode = "test"))
+        expect_false(schema_validate(s, as.difftime(c(1, 2), units = "hours"), mode = "test"))
+        expect_false(schema_validate(s, c(1 + 0i, 2 + 0i), mode = "test"))
         expect_match(
             schema_validate(s, c(0, 3221225472.5), mode = "check", name = "sizes"),
             "element 2 is not close to an integer"
