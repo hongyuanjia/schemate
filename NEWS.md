@@ -18,9 +18,9 @@
    integers (exact IEEE-754 integers up to `±(2^53 - 1)`) for Draft 2020-12
    JSON Schema `"integer"` compatibility while honoring explicit positive `tol`
    values, rejecting complex inputs (including zero-imaginary complex values
-   such as `3+0i`) and non-numeric S3 objects (`Date`, `POSIXt`, `difftime`),
-   and preserving full double precision (`digits = I(17)`) in `schema_write()`,
-   [#6](https://github.com/hongyuanjia/schemate/pull/6).
+   such as `3+0i`), bit-packed `integer64`, and non-numeric S3 objects (`Date`,
+   `POSIXt`, `difftime`), and preserving full double precision (`digits = I(17)`)
+   in `schema_write()`, [#6](https://github.com/hongyuanjia/schemate/pull/6).
 
 # schemate 0.1.1
 

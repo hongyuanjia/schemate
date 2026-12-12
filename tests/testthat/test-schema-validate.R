@@ -289,10 +289,36 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
         expect_false(schema_validate(s, as.POSIXct("2025-01-01", tz = "UTC"), mode = "test"))
         expect_false(schema_validate(s, as.difftime(1, units = "hours"), mode = "test"))
         expect_false(schema_validate(s, 3 + 0i, mode = "test"))
+        expect_false(schema_validate(s, structure(1e-314, class = "integer64"), mode = "test"))
         expect_match(schema_validate(s, 3221225472.5, mode = "check", name = "size"), "single integerish value")
         expect_match(schema_validate(s, as.Date("2025-01-01"), mode = "check", name = "size"), "Date")
         expect_match(schema_validate(s, as.difftime(1, units = "hours"), mode = "check", name = "size"), "difftime")
+        expect_match(schema_validate(s, structure(1e-314, class = "integer64"), mode = "check", name = "size"), "integer64")
     }
+
+    # integer64 must be rejected regardless of upper/lower bounds (never compare bit-packed double)
+    int64_upper <- schema_doc(list(check = list(kind = "int", upper = 1)))
+    int64_lower <- schema_doc(list(check = list(kind = "int", lower = 2147483648)))
+    fake_int64 <- structure(1.591496843223e-314, class = "integer64")
+    expect_false(schema_validate(int64_upper, fake_int64, mode = "test"))
+    expect_false(schema_validate(schema_flatten(int64_upper), fake_int64, mode = "test"))
+    expect_false(schema_validate(int64_lower, fake_int64, mode = "test"))
+    expect_false(schema_validate(schema_flatten(int64_lower), fake_int64, mode = "test"))
+
+    # Numeric S3 objects with strict Ops methods must not throw under explicit positive tol
+    strict_unit_val <- structure(3.0, class = "test_strict_unit")
+    strict_unit_vec <- structure(c(3.0, 4.0), class = "test_strict_unit")
+    local({
+        ops_fn <- function(e1, e2) {
+            if (!inherits(e1, "test_strict_unit") || !inherits(e2, "test_strict_unit")) {
+                stop("unit mismatch", call. = FALSE)
+            }
+            NextMethod(.Generic)
+        }
+        registerS3method("Ops", "test_strict_unit", ops_fn, envir = asNamespace("base"))
+        expect_true(schema_validate(schema_doc(list(check = list(kind = "int", tol = 1e-8))), strict_unit_val, mode = "test"))
+        expect_true(schema_validate(schema_doc(list(check = list(kind = "integerish", tol = 1e-8))), strict_unit_vec, mode = "test"))
+    })
 
     na_ok_int <- schema_doc(list(check = list(kind = "int", na.ok = TRUE, null.ok = TRUE)))
     expect_true(schema_validate(na_ok_int, NA_real_, mode = "test"))

@@ -64,8 +64,13 @@ SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
 # Element-wise whole-number predicate without 32-bit INT_MAX cap: uses exact
 # `x == trunc(x)` when `tol == 0` (matching JSON Schema mathematical integers
 # up to exact IEEE-754 integers +/-(2^53 - 1)) and `abs(x - round(x)) <= tol`
-# when a positive tolerance is explicitly requested.
+# when a positive tolerance is explicitly requested. Unclasses S3 numeric
+# vectors so custom `Ops` methods (such as `units`) cannot error during
+# tolerance comparisons.
 schema_utils__is_whole_number <- function(x, tol = 0) {
+    if (is.object(x)) {
+        x <- unclass(x)
+    }
     if (is.integer(x)) {
         return(!is.na(x))
     }
@@ -86,6 +91,7 @@ schema_utils__is_whole_number <- function(x, tol = 0) {
     ok
 }
 
+# Return schemate default-argument overrides for a check kind (empty list if none).
 schema_utils__check_default_overrides <- function(kind) {
     schema_utils__coalesce(SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES[[kind]], list())
 }

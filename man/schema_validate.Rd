@@ -31,12 +31,15 @@ flattened schema.
 }
 \details{
 \code{int} and \code{integerish} check rules validate finite real mathematical integers
-(\code{is.numeric(x)}) without R's 32-bit \code{integer} range cap (supporting exact
-IEEE-754 integers up to \verb{+/-(2^53 - 1)} when stored as \code{double}). By default
-they require exact whole numbers (\code{tol = 0}); supply a positive \code{tol}
-explicitly when floating-point tolerance is desired. Non-numeric S3 objects
-(such as \code{Date}, \code{POSIXt}, \code{difftime}, \code{factor}) and complex numbers
-(including zero-imaginary complex values such as \code{3+0i}) are rejected. Use
+(\code{is.numeric(x)}) without R's 32-bit \code{integer} range cap, evaluating the
+stored IEEE-754 \code{double} value (\code{x == trunc(x)} by default, i.e. \code{tol = 0}).
+Exact consecutive integers are representable up to \verb{+/-(2^53 - 1)}; finite
+doubles beyond that range have zero fractional part and are accepted under
+unbounded rules, though binary64 no longer distinguishes adjacent integers.
+Supply a positive \code{tol} explicitly when floating-point tolerance is desired.
+Non-numeric S3 objects (such as \code{Date}, \code{POSIXt}, \code{difftime}, \code{factor}),
+bit-packed \code{integer64} objects, and complex numbers (including
+zero-imaginary complex values such as \code{3+0i}) are rejected. Use
 \code{kind = "integer"} when strict 32-bit R \code{integer} storage mode is required.
 }
 \examples{

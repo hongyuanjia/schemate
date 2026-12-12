@@ -2000,6 +2000,7 @@ test_that("realistic multi-section workflow fixture keeps minimal x-schemate and
 })
 
 test_that("Draft 2020-12 integer supports >32-bit mathematical integers across scalar, nullable, array, const, enum, and pure export", {
+    # Verify both SchemaDoc and compiled SchemaFlat produce identical results
     expect_both <- function(doc, values, expected) {
         flat <- schema_flatten(doc)
         for (val in values) {
@@ -2022,6 +2023,7 @@ test_that("Draft 2020-12 integer supports >32-bit mathematical integers across s
         3221225472,
         5368709121,
         9007199254740991,
+        9007199254740992,
         -3221225472
     )
     invalid_ints <- list(
@@ -2039,6 +2041,7 @@ test_that("Draft 2020-12 integer supports >32-bit mathematical integers across s
         "42",
         TRUE,
         3 + 0i,
+        structure(1e-314, class = "integer64"),
         as.Date("2025-01-01"),
         as.POSIXct("2025-01-01", tz = "UTC"),
         as.difftime(1, units = "hours")
@@ -2168,6 +2171,7 @@ test_that("schema_write() and schema_read() preserve >32-bit integer bounds and 
 
     tmp_files <- character()
     on.exit(unlink(tmp_files), add = TRUE)
+    # Allocate a tracked temporary file cleaned up at test exit
     new_tmp <- function(ext = ".json") {
         p <- tempfile(fileext = ext)
         tmp_files <<- c(tmp_files, p)

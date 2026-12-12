@@ -7,12 +7,15 @@
 #' flattened schema.
 #'
 #' `int` and `integerish` check rules validate finite real mathematical integers
-#' (`is.numeric(x)`) without R's 32-bit `integer` range cap (supporting exact
-#' IEEE-754 integers up to `+/-(2^53 - 1)` when stored as `double`). By default
-#' they require exact whole numbers (`tol = 0`); supply a positive `tol`
-#' explicitly when floating-point tolerance is desired. Non-numeric S3 objects
-#' (such as `Date`, `POSIXt`, `difftime`, `factor`) and complex numbers
-#' (including zero-imaginary complex values such as `3+0i`) are rejected. Use
+#' (`is.numeric(x)`) without R's 32-bit `integer` range cap, evaluating the
+#' stored IEEE-754 `double` value (`x == trunc(x)` by default, i.e. `tol = 0`).
+#' Exact consecutive integers are representable up to `+/-(2^53 - 1)`; finite
+#' doubles beyond that range have zero fractional part and are accepted under
+#' unbounded rules, though binary64 no longer distinguishes adjacent integers.
+#' Supply a positive `tol` explicitly when floating-point tolerance is desired.
+#' Non-numeric S3 objects (such as `Date`, `POSIXt`, `difftime`, `factor`),
+#' bit-packed `integer64` objects, and complex numbers (including
+#' zero-imaginary complex values such as `3+0i`) are rejected. Use
 #' `kind = "integer"` when strict 32-bit R `integer` storage mode is required.
 #'
 #' @param schema A `SchemaDoc`, `SchemaFlat`, or flattened schema node.
@@ -152,12 +155,14 @@ schema_validate__extract_tol <- function(kind, args, path) {
     tol
 }
 
-# Shared base check for `int` and `integerish`: reject non-numeric S3 objects
-# (e.g. Date, POSIXt, difftime) that check_number/check_numeric accept via
-# double storage, delegate finite bounds/length/missingness checks to checkmate,
-# and rewrite checkmate's 'number'/'numeric' label to match integerish diagnostics.
+# Shared base check for `int` and `integerish`: reject `integer64` (whose
+# bit-packed double storage cannot be compared directly as IEEE-754 numbers)
+# and non-numeric S3 objects (e.g. Date, POSIXt, difftime) that
+# check_number/check_numeric accept via double storage, delegate finite
+# bounds/length/missingness checks to checkmate, and rewrite checkmate's
+# 'number'/'numeric' label to match integerish diagnostics.
 schema_validate__check_whole_base <- function(x, args, check_fun, from_type, expected_type) {
-    if (is.object(x) && !is.numeric(x)) {
+    if (inherits(x, "integer64") || (is.object(x) && !is.numeric(x))) {
         return(schema_validate__type_error(expected_type, x, null_ok = isTRUE(args$null.ok)))
     }
 

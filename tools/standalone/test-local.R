@@ -114,7 +114,7 @@ if (!isTRUE(pruned_env$schema_validate(pruned_flat, list(id = 1L, tags = c("a", 
 if (!isTRUE(pruned_env$schema_validate(pruned_flat, list(id = 3221225472, tags = c("a", "b")), mode = "test"))) {
     stop("Pruned standalone failed >32-bit integer JSON Schema payload check.", call. = FALSE)
 }
-if (isTRUE(pruned_env$schema_validate(pruned_flat, list(id = 1e-9, tags = c("a", "b")), mode = "test"))) {
+if (isTRUE(pruned_env$schema_validate(pruned_flat, list(id = 1 + 1e-9, tags = c("a", "b")), mode = "test"))) {
     stop("Pruned standalone unexpectedly passed fractional JSON Schema integer check.", call. = FALSE)
 }
 if (isTRUE(pruned_env$schema_validate(pruned_flat, list(id = 1L, extra = TRUE), mode = "test"))) {
