@@ -68,6 +68,9 @@ SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
 # vectors so custom `Ops` methods (such as `units`) cannot error during
 # tolerance comparisons.
 schema_utils__is_whole_number <- function(x, tol = 0) {
+    if (inherits(x, "integer64")) {
+        return(rep(FALSE, length(x)))
+    }
     if (is.object(x)) {
         x <- unclass(x)
     }
@@ -118,9 +121,13 @@ schema_utils__normalize_checkmate_args <- function(fun, args, default_overrides 
         if (name %in% names(default_overrides)) {
             def_val <- default_overrides[[name]]
             val <- matched[[name]]
+            raw_val <- if (is.object(val) && !inherits(val, "integer64") && is.numeric(val)) unclass(val) else val
             if (
                 identical(val, def_val) ||
-                    (checkmate::test_number(val) && checkmate::test_number(def_val) && val == def_val)
+                    (!inherits(val, "integer64") &&
+                        checkmate::test_number(raw_val) &&
+                        checkmate::test_number(def_val) &&
+                        raw_val == def_val)
             ) {
                 next
             }

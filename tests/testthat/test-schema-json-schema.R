@@ -2127,9 +2127,11 @@ test_that("Draft 2020-12 integer supports >32-bit mathematical integers across s
     expect_both(enum_mixed, list(3221225472, 9007199254740991, NULL), TRUE)
     expect_both(enum_mixed, list(3221225473, 0, "3221225472"), FALSE)
 
-    # Fractional values within checkmate's default tol are not whole numbers in JSON Schema keywords
+    # Fractional values within checkmate's default tol and bit-packed integer64 are rejected in JSON Schema keywords
     expect_error(from_json_schema(list(type = "integer", const = 1e-9)), "contradicts `type`")
     expect_error(from_json_schema(list(type = "string", minLength = 1 + 1e-9)), "non-negative integer")
+    expect_error(from_json_schema(list(type = "integer", minimum = structure(0, class = "integer64"))), "finite number")
+    expect_error(from_json_schema(list(type = "integer", const = structure(0, class = "integer64"))), "scalar values")
 
     # 5. Pure Draft 2020-12 export (representation = "json" and "r", extensions = FALSE, zero x-schemate)
     lock_like_schema <- list(

@@ -148,11 +148,19 @@ schema_validate__type_error <- function(expected, x, null_ok = FALSE) {
 # Resolve `tol` using the shared default override and include schema path on invalid args.
 schema_validate__extract_tol <- function(kind, args, path) {
     tol <- if ("tol" %in% names(args)) args$tol else schema_utils__check_default_overrides(kind)$tol
+    if (inherits(tol, "integer64") || (is.object(tol) && !is.numeric(tol))) {
+        stop(
+            sprintf("%s: invalid `tol` argument: %s", path, schema_validate__type_error("number", tol)),
+            call. = FALSE
+        )
+    }
     res <- checkmate::check_number(tol, lower = 0)
     if (!isTRUE(res)) {
         stop(sprintf("%s: invalid `tol` argument: %s", path, res), call. = FALSE)
     }
-    tol
+    # Unclass numeric S3 objects (e.g. `units`) so `tol == 0` and tolerance
+    # comparisons operate on the underlying double value just like checkmate.
+    as.double(if (is.object(tol)) unclass(tol) else tol)
 }
 
 # Shared base check for `int` and `integerish`: reject `integer64` (whose
@@ -195,7 +203,13 @@ schema_validate__check_int <- function(x, args, path) {
         return(res)
     }
 
-    if (is.null(x) || is.na(x) || schema_utils__is_whole_number(x, tol = tol)) {
+    if (is.null(x)) {
+        return(TRUE)
+    }
+    # Unclass before `is.na()` and whole-number checks so S3 `is.na()` methods
+    # (e.g. haven::labelled_spss) cannot skip fractional checks on raw doubles.
+    raw_x <- if (is.object(x)) unclass(x) else x
+    if (is.na(raw_x) || schema_utils__is_whole_number(raw_x, tol = tol)) {
         return(TRUE)
     }
 
@@ -216,16 +230,20 @@ schema_validate__check_integerish <- function(x, args, path) {
         return(res)
     }
 
-    if (is.null(x) || !length(x) || is.integer(x)) {
+    if (is.null(x) || !length(x)) {
+        return(TRUE)
+    }
+    raw_x <- if (is.object(x)) unclass(x) else x
+    if (is.integer(raw_x)) {
         return(TRUE)
     }
 
-    non_na <- !is.na(x)
+    non_na <- !is.na(raw_x)
     if (!any(non_na)) {
         return(TRUE)
     }
 
-    ok <- schema_utils__is_whole_number(x[non_na], tol = tol)
+    ok <- schema_utils__is_whole_number(raw_x[non_na], tol = tol)
     if (all(ok)) {
         return(TRUE)
     }

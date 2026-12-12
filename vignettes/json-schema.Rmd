@@ -22,9 +22,11 @@ read or write JSON files with `schema_read()` and `schema_write()`.
 The primary goal is bidirectional export and re-import of `schemate`'s own DSL
 as Draft 2020-12 JSON Schema — `schemate` does **not** aim to support arbitrary
 JSON Schema documents or serve as a general-purpose, fully compliant JSON Schema
-validator. All validation still compiles to `checkmate::check_*()` calls through
-`SchemaFlat`, with zero extra runtime dependencies beyond `checkmate` and `S7`
-(plus the suggested package `jsonlite` when reading or writing JSON text/files).
+validator. Validation compiles through `SchemaFlat` to `checkmate::check_*()`
+rules (with `int` and `integerish` evaluated by `schemate`'s exact >32-bit
+whole-number validator), with zero extra runtime dependencies beyond `checkmate`
+and `S7` (plus the suggested package `jsonlite` when reading or writing JSON
+text/files).
 
 ## Reading And Validating JSON Schema
 

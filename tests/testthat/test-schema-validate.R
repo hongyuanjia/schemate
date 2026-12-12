@@ -299,15 +299,20 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
     # integer64 must be rejected regardless of upper/lower bounds (never compare bit-packed double)
     int64_upper <- schema_doc(list(check = list(kind = "int", upper = 1)))
     int64_lower <- schema_doc(list(check = list(kind = "int", lower = 2147483648)))
-    fake_int64 <- structure(1.591496843223e-314, class = "integer64")
-    expect_false(schema_validate(int64_upper, fake_int64, mode = "test"))
-    expect_false(schema_validate(schema_flatten(int64_upper), fake_int64, mode = "test"))
-    expect_false(schema_validate(int64_lower, fake_int64, mode = "test"))
-    expect_false(schema_validate(schema_flatten(int64_lower), fake_int64, mode = "test"))
+    int64_vec <- schema_doc(list(check = list(kind = "integerish", upper = 1)))
+    for (fake_int64 in list(structure(0, class = "integer64"), structure(1.591496843223e-314, class = "integer64"))) {
+        expect_false(schema_validate(int64_upper, fake_int64, mode = "test"))
+        expect_false(schema_validate(schema_flatten(int64_upper), fake_int64, mode = "test"))
+        expect_false(schema_validate(int64_lower, fake_int64, mode = "test"))
+        expect_false(schema_validate(schema_flatten(int64_lower), fake_int64, mode = "test"))
+        expect_false(schema_validate(int64_vec, fake_int64, mode = "test"))
+    }
 
-    # Numeric S3 objects with strict Ops methods must not throw under explicit positive tol
+    # Numeric S3 objects with strict Ops + subsetting and custom is.na() methods behave safely
     strict_unit_val <- structure(3.0, class = "test_strict_unit")
     strict_unit_vec <- structure(c(3.0, 4.0), class = "test_strict_unit")
+    strict_unit_tol <- structure(0.125, class = "test_strict_unit")
+    custom_na_frac <- structure(3.5, class = "test_custom_na")
     local({
         ops_fn <- function(e1, e2) {
             if (!inherits(e1, "test_strict_unit") || !inherits(e2, "test_strict_unit")) {
@@ -315,9 +320,18 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
             }
             NextMethod(.Generic)
         }
+        sub_fn <- function(x, ...) structure(NextMethod("["), class = "test_strict_unit")
+        isna_fn <- function(x) rep(TRUE, length(x))
         registerS3method("Ops", "test_strict_unit", ops_fn, envir = asNamespace("base"))
+        registerS3method("[", "test_strict_unit", sub_fn, envir = asNamespace("base"))
+        registerS3method("is.na", "test_custom_na", isna_fn, envir = asNamespace("base"))
+
         expect_true(schema_validate(schema_doc(list(check = list(kind = "int", tol = 1e-8))), strict_unit_val, mode = "test"))
         expect_true(schema_validate(schema_doc(list(check = list(kind = "integerish", tol = 1e-8))), strict_unit_vec, mode = "test"))
+        expect_true(schema_validate(schema_doc(list(check = list(kind = "int", tol = strict_unit_tol))), 3.1, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "int", tol = strict_unit_tol))), 3.5, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "int"))), custom_na_frac, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "integerish"))), custom_na_frac, mode = "test"))
     })
 
     na_ok_int <- schema_doc(list(check = list(kind = "int", na.ok = TRUE, null.ok = TRUE)))
