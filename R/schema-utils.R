@@ -61,6 +61,18 @@ SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
     integerish = list(tol = 0)
 )
 
+# Check that an object can be treated as a real R numeric value (excluding
+# bit-packed `integer64` and non-numeric S3 objects such as Date/POSIXt/difftime).
+schema_utils__is_real_numeric <- function(x) {
+    !inherits(x, "integer64") && !(is.object(x) && !is.numeric(x))
+}
+
+# Check that `x` is a single finite real numeric scalar (rejecting `integer64`
+# and non-numeric S3 classes).
+schema_utils__is_finite_number <- function(x) {
+    schema_utils__is_real_numeric(x) && checkmate::test_number(x, finite = TRUE)
+}
+
 # Element-wise whole-number predicate without 32-bit INT_MAX cap: uses exact
 # `x == trunc(x)` when `tol == 0` (matching JSON Schema mathematical integers
 # up to exact IEEE-754 integers +/-(2^53 - 1)) and `abs(x - round(x)) <= tol`
@@ -68,7 +80,7 @@ SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
 # vectors so custom `Ops` methods (such as `units`) cannot error during
 # tolerance comparisons.
 schema_utils__is_whole_number <- function(x, tol = 0) {
-    if (inherits(x, "integer64")) {
+    if (!schema_utils__is_real_numeric(x)) {
         return(rep(FALSE, length(x)))
     }
     if (is.object(x)) {
@@ -121,15 +133,14 @@ schema_utils__normalize_checkmate_args <- function(fun, args, default_overrides 
         if (name %in% names(default_overrides)) {
             def_val <- default_overrides[[name]]
             val <- matched[[name]]
-            raw_val <- if (is.object(val) && !inherits(val, "integer64") && is.numeric(val)) unclass(val) else val
-            if (
-                identical(val, def_val) ||
-                    (!inherits(val, "integer64") &&
-                        checkmate::test_number(raw_val) &&
-                        checkmate::test_number(def_val) &&
-                        raw_val == def_val)
-            ) {
+            if (identical(val, def_val)) {
                 next
+            }
+            if (schema_utils__is_real_numeric(val) && schema_utils__is_real_numeric(def_val)) {
+                raw_val <- if (is.object(val)) unclass(val) else val
+                if (checkmate::test_number(raw_val) && checkmate::test_number(def_val) && raw_val == def_val) {
+                    next
+                }
             }
             out[[name]] <- val
             next

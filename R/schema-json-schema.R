@@ -164,8 +164,7 @@ schema_json_schema__unescape_pointer_token <- function(token) {
 }
 
 schema_json_schema__is_whole_number <- function(x) {
-    !inherits(x, "integer64") &&
-        checkmate::test_number(x, finite = TRUE) &&
+    schema_utils__is_finite_number(x) &&
         schema_utils__is_whole_number(x)
 }
 
@@ -187,7 +186,7 @@ schema_json_schema__assert_nonneg_int <- function(x, keyword, path) {
 }
 
 schema_json_schema__assert_number <- function(x, keyword, path) {
-    if (inherits(x, "integer64") || !checkmate::test_number(x, finite = TRUE)) {
+    if (!schema_utils__is_finite_number(x)) {
         schema_json_schema__error(
             path,
             sprintf("Keyword `%s` must be a finite number.", keyword)
@@ -636,7 +635,7 @@ schema_json_schema__scalar_type <- function(val) {
     if (checkmate::test_flag(val)) {
         return("boolean")
     }
-    if (!inherits(val, "integer64") && checkmate::test_number(val, finite = TRUE)) {
+    if (schema_utils__is_finite_number(val)) {
         if (is.integer(val) || schema_json_schema__is_whole_number(val)) {
             return("integer")
         }

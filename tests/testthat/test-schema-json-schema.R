@@ -1999,6 +1999,21 @@ test_that("realistic multi-section workflow fixture keeps minimal x-schemate and
     expect_false(schema_validate(restored, bad_extra, mode = "test"))
 })
 
+# Shared lock-like Draft 2020-12 fixture reused across pure export and file round-trip tests
+make_lock_like_int_schema <- function() {
+    list(
+        `$schema` = "https://json-schema.org/draft/2020-12/schema",
+        type = "object",
+        required = list("size", "sizes"),
+        properties = list(
+            size = list(type = list("integer", "null"), minimum = 0),
+            max_bytes = list(type = "integer", minimum = 2147483648, maximum = 9007199254740991),
+            sizes = list(type = "array", items = list(type = "integer", minimum = 0))
+        ),
+        additionalProperties = FALSE
+    )
+}
+
 test_that("Draft 2020-12 integer supports >32-bit mathematical integers across scalar, nullable, array, const, enum, and pure export", {
     # Verify both SchemaDoc and compiled SchemaFlat produce identical results
     expect_both <- function(doc, values, expected) {
@@ -2134,17 +2149,7 @@ test_that("Draft 2020-12 integer supports >32-bit mathematical integers across s
     expect_error(from_json_schema(list(type = "integer", const = structure(0, class = "integer64"))), "scalar values")
 
     # 5. Pure Draft 2020-12 export (representation = "json" and "r", extensions = FALSE, zero x-schemate)
-    lock_like_schema <- list(
-        `$schema` = "https://json-schema.org/draft/2020-12/schema",
-        type = "object",
-        required = list("size", "sizes"),
-        properties = list(
-            size = list(type = list("integer", "null"), minimum = 0),
-            max_bytes = list(type = "integer", minimum = 2147483648, maximum = 9007199254740991),
-            sizes = list(type = "array", items = list(type = "integer", minimum = 0))
-        ),
-        additionalProperties = FALSE
-    )
+    lock_like_schema <- make_lock_like_int_schema()
 
     for (rep_mode in c("json", "r")) {
         doc_rt <- from_json_schema(lock_like_schema, representation = rep_mode, extensions = FALSE)
@@ -2166,6 +2171,25 @@ test_that("Draft 2020-12 integer supports >32-bit mathematical integers across s
     tol_rt <- from_json_schema(tol_js, extensions = TRUE)
     expect_true(schema_validate(tol_rt, 1 + 1e-9, mode = "test"))
     expect_false(schema_validate(from_json_schema(tol_js, extensions = FALSE), 1 + 1e-9, mode = "test"))
+
+    # Invalid non-numeric tol (e.g. Date epoch 0) and integer64 bounds are rejected under extensions = FALSE
+    expect_error(
+        to_json_schema(schema_doc(list(check = list(kind = "int", tol = as.Date("1970-01-01")))), extensions = FALSE)
+    )
+    expect_error(
+        to_json_schema(
+            schema_doc(list(check = list(kind = "int", lower = structure(0, class = "integer64")))),
+            extensions = FALSE
+        ),
+        "integer64"
+    )
+    expect_error(
+        to_json_schema(
+            schema_doc(list(check = list(kind = "integerish", any.missing = FALSE, upper = structure(0, class = "integer64")))),
+            extensions = FALSE
+        ),
+        "integer64"
+    )
 })
 
 test_that("schema_write() and schema_read() preserve >32-bit integer bounds and explicit tol precision", {
@@ -2180,17 +2204,7 @@ test_that("schema_write() and schema_read() preserve >32-bit integer bounds and 
         p
     }
 
-    lock_like_schema <- list(
-        `$schema` = "https://json-schema.org/draft/2020-12/schema",
-        type = "object",
-        required = list("size", "sizes"),
-        properties = list(
-            size = list(type = list("integer", "null"), minimum = 0),
-            max_bytes = list(type = "integer", minimum = 2147483648, maximum = 9007199254740991),
-            sizes = list(type = "array", items = list(type = "integer", minimum = 0))
-        ),
-        additionalProperties = FALSE
-    )
+    lock_like_schema <- make_lock_like_int_schema()
 
     for (rep_mode in c("json", "r")) {
         doc_rt <- from_json_schema(lock_like_schema, representation = rep_mode, extensions = FALSE)

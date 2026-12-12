@@ -308,23 +308,47 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
         expect_false(schema_validate(int64_vec, fake_int64, mode = "test"))
     }
 
-    # Numeric S3 objects with strict Ops + subsetting and custom is.na() methods behave safely
+    # integer64 bounds in int/integerish rules must error with path and argument name
+    int64_bound_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        fields = list(
+            size = list(check = list(kind = "int", lower = structure(1.591496843223e-314, class = "integer64"))),
+            sizes = list(check = list(kind = "integerish", upper = structure(1.591496843223e-314, class = "integer64")))
+        )
+    ))
+    expect_error(
+        schema_validate(int64_bound_doc, list(size = 2147483648), name = "payload"),
+        "payload\\$size.*invalid `lower` argument.*integer64"
+    )
+    expect_error(
+        schema_validate(int64_bound_doc, list(sizes = c(1, 2)), name = "payload"),
+        "payload\\$sizes.*invalid `upper` argument.*integer64"
+    )
+
+    # Numeric S3 objects with strict Ops + subsetting, custom is.na(), and custom length() behave safely
     strict_unit_val <- structure(3.0, class = "test_strict_unit")
     strict_unit_vec <- structure(c(3.0, 4.0), class = "test_strict_unit")
     strict_unit_tol <- structure(0.125, class = "test_strict_unit")
     custom_na_frac <- structure(3.5, class = "test_custom_na")
+    custom_len_frac <- structure(3221225472.5, class = "test_custom_len")
     local({
+        # Enforce strict unit matching on arithmetic/comparisons (mimics units::units)
         ops_fn <- function(e1, e2) {
             if (!inherits(e1, "test_strict_unit") || !inherits(e2, "test_strict_unit")) {
                 stop("unit mismatch", call. = FALSE)
             }
             NextMethod(.Generic)
         }
+        # Preserve the mock unit class across `[` subsetting
         sub_fn <- function(x, ...) structure(NextMethod("["), class = "test_strict_unit")
+        # Mimic S3 labelled missingness (e.g. haven::labelled_spss) reporting TRUE for raw doubles
         isna_fn <- function(x) rep(TRUE, length(x))
+        # Mimic an S3 class whose length() reports 0L despite non-empty underlying storage
+        len_fn <- function(x) 0L
         registerS3method("Ops", "test_strict_unit", ops_fn, envir = asNamespace("base"))
         registerS3method("[", "test_strict_unit", sub_fn, envir = asNamespace("base"))
         registerS3method("is.na", "test_custom_na", isna_fn, envir = asNamespace("base"))
+        registerS3method("length", "test_custom_len", len_fn, envir = asNamespace("base"))
 
         expect_true(schema_validate(schema_doc(list(check = list(kind = "int", tol = 1e-8))), strict_unit_val, mode = "test"))
         expect_true(schema_validate(schema_doc(list(check = list(kind = "integerish", tol = 1e-8))), strict_unit_vec, mode = "test"))
@@ -332,6 +356,10 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
         expect_false(schema_validate(schema_doc(list(check = list(kind = "int", tol = strict_unit_tol))), 3.5, mode = "test"))
         expect_false(schema_validate(schema_doc(list(check = list(kind = "int"))), custom_na_frac, mode = "test"))
         expect_false(schema_validate(schema_doc(list(check = list(kind = "integerish"))), custom_na_frac, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "integerish"))), custom_len_frac, mode = "test"))
+        expect_false(
+            schema_validate(schema_flatten(schema_doc(list(check = list(kind = "integerish")))), custom_len_frac, mode = "test")
+        )
     })
 
     na_ok_int <- schema_doc(list(check = list(kind = "int", na.ok = TRUE, null.ok = TRUE)))
@@ -379,17 +407,20 @@ test_that("schema_validate handles >32-bit exact integers and explicit tol for i
     expect_true(schema_validate(vec_na_ok, NULL, mode = "test"))
     expect_false(schema_validate(vec_na_ok, c(NA_real_, 3221225472.5), mode = "test"))
 
-    # Compacting distinguishes exact tol = 0 from non-zero tol = sqrt(.Machine$double.eps)
+    # Compacting distinguishes exact tol = 0 from non-zero tol = sqrt(.Machine$double.eps) and invalid Date tol
     cmp_doc <- schema_doc(list(
         check = list(kind = "list"),
         fields = list(
             a = list(check = list(kind = "int")),
             b = list(check = list(kind = "int", tol = 0)),
-            c = list(check = list(kind = "int", tol = sqrt(.Machine$double.eps)))
+            c = list(check = list(kind = "int", tol = sqrt(.Machine$double.eps))),
+            d = list(check = list(kind = "int", tol = as.Date("1970-01-01")))
         )
     ))
     compacted <- schema_compact(cmp_doc)
-    expect_equal(length(compacted@root@exact), 2L)
+    expect_equal(length(compacted@root@exact), 3L)
     expect_equal(compacted@root@exact[[1L]]@keys, c("a", "b"))
     expect_equal(compacted@root@exact[[2L]]@keys, "c")
+    expect_equal(compacted@root@exact[[3L]]@keys, "d")
+    expect_error(schema_validate(compacted, list(d = 1L), name = "payload"), "payload\\$d.*invalid `tol` argument")
 })

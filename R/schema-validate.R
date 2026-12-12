@@ -148,7 +148,7 @@ schema_validate__type_error <- function(expected, x, null_ok = FALSE) {
 # Resolve `tol` using the shared default override and include schema path on invalid args.
 schema_validate__extract_tol <- function(kind, args, path) {
     tol <- if ("tol" %in% names(args)) args$tol else schema_utils__check_default_overrides(kind)$tol
-    if (inherits(tol, "integer64") || (is.object(tol) && !is.numeric(tol))) {
+    if (!schema_utils__is_real_numeric(tol)) {
         stop(
             sprintf("%s: invalid `tol` argument: %s", path, schema_validate__type_error("number", tol)),
             call. = FALSE
@@ -163,14 +163,34 @@ schema_validate__extract_tol <- function(kind, args, path) {
     as.double(if (is.object(tol)) unclass(tol) else tol)
 }
 
-# Shared base check for `int` and `integerish`: reject `integer64` (whose
-# bit-packed double storage cannot be compared directly as IEEE-754 numbers)
-# and non-numeric S3 objects (e.g. Date, POSIXt, difftime) that
-# check_number/check_numeric accept via double storage, delegate finite
-# bounds/length/missingness checks to checkmate, and rewrite checkmate's
+# Reject bit-packed `integer64` numeric bounds (`lower`/`upper`) whose raw
+# double bit patterns cannot be compared directly by checkmate.
+schema_validate__assert_bounds <- function(args, path) {
+    for (bound in c("lower", "upper")) {
+        if (bound %in% names(args) && inherits(args[[bound]], "integer64")) {
+            stop(
+                sprintf(
+                    "%s: invalid `%s` argument: %s",
+                    path,
+                    bound,
+                    schema_validate__type_error("number", args[[bound]])
+                ),
+                call. = FALSE
+            )
+        }
+    }
+    invisible(TRUE)
+}
+
+# Shared base check for `int` and `integerish`: reject `integer64` bounds and
+# inputs (whose bit-packed double storage cannot be compared directly as
+# IEEE-754 numbers) as well as non-numeric S3 objects (e.g. Date, POSIXt,
+# difftime) that check_number/check_numeric accept via double storage, delegate
+# finite bounds/length/missingness checks to checkmate, and rewrite checkmate's
 # 'number'/'numeric' label to match integerish diagnostics.
-schema_validate__check_whole_base <- function(x, args, check_fun, from_type, expected_type) {
-    if (inherits(x, "integer64") || (is.object(x) && !is.numeric(x))) {
+schema_validate__check_whole_base <- function(x, args, check_fun, from_type, expected_type, path) {
+    schema_validate__assert_bounds(args, path)
+    if (!schema_utils__is_real_numeric(x)) {
         return(schema_validate__type_error(expected_type, x, null_ok = isTRUE(args$null.ok)))
     }
 
@@ -197,7 +217,8 @@ schema_validate__check_int <- function(x, args, path) {
         args,
         checkmate::check_number,
         from_type = "number",
-        expected_type = "single integerish value"
+        expected_type = "single integerish value",
+        path = path
     )
     if (!isTRUE(res)) {
         return(res)
@@ -224,17 +245,20 @@ schema_validate__check_integerish <- function(x, args, path) {
         args,
         checkmate::check_numeric,
         from_type = "numeric",
-        expected_type = "integerish"
+        expected_type = "integerish",
+        path = path
     )
     if (!isTRUE(res)) {
         return(res)
     }
 
-    if (is.null(x) || !length(x)) {
+    if (is.null(x)) {
         return(TRUE)
     }
+    # Unclass before `length()` / `is.na()` so S3 methods (e.g. custom `length`
+    # or `is.na`) cannot bypass whole-number checks on non-empty raw doubles.
     raw_x <- if (is.object(x)) unclass(x) else x
-    if (is.integer(raw_x)) {
+    if (!length(raw_x) || is.integer(raw_x)) {
         return(TRUE)
     }
 
