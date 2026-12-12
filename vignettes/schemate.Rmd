@@ -118,8 +118,10 @@ restored |>
 
 Diagnostics include a path prefix. A message starting with `payload$items[[1]]$id`
 means the root object named `payload` failed inside the first item at field `id`.
-Messages from leaf checks come from checkmate, while container messages are
-produced by `schemate` when fields, names, branches, or references do not match.
+Messages from leaf checks come from checkmate (with `int` and `integerish`
+using `schemate`'s exact >32-bit whole-number diagnostics), while container
+messages are produced by `schemate` when fields, names, branches, or references
+do not match.
 
 ## Data Frame Inputs
 

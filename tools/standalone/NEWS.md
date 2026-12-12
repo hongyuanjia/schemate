@@ -1,5 +1,16 @@
 # Standalone Changelog
 
+## 2026-12-12
+- Support >32-bit finite real mathematical integers (`is.numeric(x)`, exact
+  IEEE-754 integers up to `±(2^53 - 1)`) with exact whole-number semantics
+  (`tol = 0` by default, honoring explicit positive `tol`, and rejecting
+  complex values, bit-packed `integer64`, and non-numeric S3 objects such as
+  `Date`, `POSIXt`, and `difftime`) in `int` and `integerish` validation and
+  Draft 2020-12 JSON Schema `"integer"` import/validation.
+- Use exact whole-number detection (`x == trunc(x)`) in JSON Schema scalar and
+  integer-keyword parsing, and preserve full IEEE-754 double precision
+  (`digits = I(17)`) in `schema_write()`.
+
 ## 2026-12-11
 - Unify `checkmate` argument normalization helpers in `schema-utils.R` and
   derive JSON Schema detection keys from `SCHEMA_SPEC_KEYWORDS`.

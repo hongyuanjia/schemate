@@ -273,3 +273,154 @@ test_that("schema_validate handles wide exact field schemas", {
         "payload\\$f150"
     )
 })
+
+test_that("schema_validate handles >32-bit exact integers and explicit tol for int and integerish", {
+    int_doc <- schema_doc(list(check = list(kind = "int", lower = -3221225472, upper = 9007199254740991)))
+    int_flat <- schema_flatten(int_doc)
+    for (s in list(int_doc, int_flat)) {
+        expect_true(schema_validate(s, 0L, mode = "test"))
+        expect_true(schema_validate(s, 3221225472, mode = "test"))
+        expect_true(schema_validate(s, 9007199254740991, mode = "test"))
+        expect_true(schema_validate(s, -3221225472, mode = "test"))
+        expect_false(schema_validate(s, 1e-9, mode = "test"))
+        expect_false(schema_validate(s, 3221225472.5, mode = "test"))
+        expect_false(schema_validate(s, Inf, mode = "test"))
+        expect_false(schema_validate(s, as.Date("2025-01-01"), mode = "test"))
+        expect_false(schema_validate(s, as.POSIXct("2025-01-01", tz = "UTC"), mode = "test"))
+        expect_false(schema_validate(s, as.difftime(1, units = "hours"), mode = "test"))
+        expect_false(schema_validate(s, 3 + 0i, mode = "test"))
+        expect_false(schema_validate(s, structure(1e-314, class = "integer64"), mode = "test"))
+        expect_match(schema_validate(s, 3221225472.5, mode = "check", name = "size"), "single integerish value")
+        expect_match(schema_validate(s, as.Date("2025-01-01"), mode = "check", name = "size"), "Date")
+        expect_match(schema_validate(s, as.difftime(1, units = "hours"), mode = "check", name = "size"), "difftime")
+        expect_match(schema_validate(s, structure(1e-314, class = "integer64"), mode = "check", name = "size"), "integer64")
+    }
+
+    # integer64 must be rejected regardless of upper/lower bounds (never compare bit-packed double)
+    int64_upper <- schema_doc(list(check = list(kind = "int", upper = 1)))
+    int64_lower <- schema_doc(list(check = list(kind = "int", lower = 2147483648)))
+    int64_vec <- schema_doc(list(check = list(kind = "integerish", upper = 1)))
+    for (fake_int64 in list(structure(0, class = "integer64"), structure(1.591496843223e-314, class = "integer64"))) {
+        expect_false(schema_validate(int64_upper, fake_int64, mode = "test"))
+        expect_false(schema_validate(schema_flatten(int64_upper), fake_int64, mode = "test"))
+        expect_false(schema_validate(int64_lower, fake_int64, mode = "test"))
+        expect_false(schema_validate(schema_flatten(int64_lower), fake_int64, mode = "test"))
+        expect_false(schema_validate(int64_vec, fake_int64, mode = "test"))
+    }
+
+    # integer64 parameters in int/integerish rules are rejected at schema construction
+    expect_error(
+        schema_doc(list(check = list(kind = "int", lower = structure(1.591496843223e-314, class = "integer64")))),
+        "lower.*integer64"
+    )
+    expect_error(
+        schema_doc(list(check = list(kind = "integerish", upper = structure(1.591496843223e-314, class = "integer64")))),
+        "upper.*integer64"
+    )
+    expect_error(
+        schema_doc(list(check = list(kind = "int", tol = structure(1.591496843223e-314, class = "integer64")))),
+        "tol.*integer64"
+    )
+
+    # Numeric S3 objects with strict Ops + subsetting, custom is.na(), and custom length() behave safely
+    strict_unit_val <- structure(3.0, class = "test_strict_unit")
+    strict_unit_vec <- structure(c(3.0, 4.0), class = "test_strict_unit")
+    strict_unit_tol <- structure(0.125, class = "test_strict_unit")
+    custom_na_frac <- structure(3.5, class = "test_custom_na")
+    custom_len_frac <- structure(3221225472.5, class = "test_custom_len")
+    local({
+        # Enforce strict unit matching on arithmetic/comparisons (mimics units::units)
+        ops_fn <- function(e1, e2) {
+            if (!inherits(e1, "test_strict_unit") || !inherits(e2, "test_strict_unit")) {
+                stop("unit mismatch", call. = FALSE)
+            }
+            NextMethod(.Generic)
+        }
+        # Preserve the mock unit class across `[` subsetting
+        sub_fn <- function(x, ...) structure(NextMethod("["), class = "test_strict_unit")
+        # Mimic S3 labelled missingness (e.g. haven::labelled_spss) reporting TRUE for raw doubles
+        isna_fn <- function(x) rep(TRUE, length(x))
+        # Mimic an S3 class whose length() reports 0L despite non-empty underlying storage
+        len_fn <- function(x) 0L
+        registerS3method("Ops", "test_strict_unit", ops_fn, envir = asNamespace("base"))
+        registerS3method("[", "test_strict_unit", sub_fn, envir = asNamespace("base"))
+        registerS3method("is.na", "test_custom_na", isna_fn, envir = asNamespace("base"))
+        registerS3method("length", "test_custom_len", len_fn, envir = asNamespace("base"))
+
+        expect_true(schema_validate(schema_doc(list(check = list(kind = "int", tol = 1e-8))), strict_unit_val, mode = "test"))
+        expect_true(schema_validate(schema_doc(list(check = list(kind = "integerish", tol = 1e-8))), strict_unit_vec, mode = "test"))
+        expect_true(schema_validate(schema_doc(list(check = list(kind = "int", tol = strict_unit_tol))), 3.1, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "int", tol = strict_unit_tol))), 3.5, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "int"))), custom_na_frac, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "integerish"))), custom_na_frac, mode = "test"))
+        expect_false(schema_validate(schema_doc(list(check = list(kind = "integerish"))), custom_len_frac, mode = "test"))
+        expect_false(
+            schema_validate(schema_flatten(schema_doc(list(check = list(kind = "integerish")))), custom_len_frac, mode = "test")
+        )
+    })
+
+    na_ok_int <- schema_doc(list(check = list(kind = "int", na.ok = TRUE, null.ok = TRUE)))
+    expect_true(schema_validate(na_ok_int, NA_real_, mode = "test"))
+    expect_true(schema_validate(na_ok_int, NULL, mode = "test"))
+    expect_true(schema_validate(na_ok_int, 3221225472, mode = "test"))
+    expect_false(schema_validate(na_ok_int, 1e-9, mode = "test"))
+
+    tol_int <- schema_doc(list(check = list(kind = "int", tol = 1e-6)))
+    expect_true(schema_validate(tol_int, 12 + 1e-9, mode = "test"))
+    expect_true(schema_validate(tol_int, 3221225472, mode = "test"))
+    expect_false(schema_validate(tol_int, 12.01, mode = "test"))
+
+    bad_tol_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        fields = list(size = list(check = list(kind = "int", tol = -1)))
+    ))
+    expect_error(
+        schema_validate(bad_tol_doc, list(size = 1L), name = "payload"),
+        "payload\\$size.*invalid `tol` argument"
+    )
+
+    vec_doc <- schema_doc(list(
+        check = list(kind = "integerish", lower = 0, any.missing = FALSE, unique = TRUE, sorted = TRUE)
+    ))
+    vec_flat <- schema_flatten(vec_doc)
+    for (s in list(vec_doc, vec_flat)) {
+        expect_true(schema_validate(s, c(0, 2147483648, 3221225472, 9007199254740991), mode = "test"))
+        expect_false(schema_validate(s, c(3221225472, 3221225472), mode = "test"))
+        expect_false(schema_validate(s, c(3221225472, 2147483648), mode = "test"))
+        expect_false(schema_validate(s, c(0, 1e-9), mode = "test"))
+        expect_false(schema_validate(s, c(0, 3221225472.5), mode = "test"))
+        expect_false(schema_validate(s, as.Date("2025-01-01"), mode = "test"))
+        expect_false(schema_validate(s, as.difftime(c(1, 2), units = "hours"), mode = "test"))
+        expect_false(schema_validate(s, c(1 + 0i, 2 + 0i), mode = "test"))
+        expect_match(
+            schema_validate(s, c(0, 3221225472.5), mode = "check", name = "sizes"),
+            "element 2 is not close to an integer"
+        )
+    }
+
+    vec_na_ok <- schema_doc(list(check = list(kind = "integerish", any.missing = TRUE, null.ok = TRUE)))
+    expect_true(schema_validate(vec_na_ok, c(3221225472, NA_real_), mode = "test"))
+    expect_true(schema_validate(vec_na_ok, NA, mode = "test"))
+    expect_true(schema_validate(vec_na_ok, NULL, mode = "test"))
+    expect_false(schema_validate(vec_na_ok, c(NA_real_, 3221225472.5), mode = "test"))
+
+    # Compacting distinguishes exact tol = 0 from non-zero tol, invalid Date tol, and explicit NULL tol
+    cmp_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        fields = list(
+            a = list(check = list(kind = "int")),
+            b = list(check = list(kind = "int", tol = 0)),
+            c = list(check = list(kind = "int", tol = sqrt(.Machine$double.eps))),
+            d = list(check = list(kind = "int", tol = as.Date("1970-01-01"))),
+            e = list(check = list(kind = "int", tol = NULL))
+        )
+    ))
+    compacted <- schema_compact(cmp_doc)
+    expect_equal(length(compacted@root@exact), 4L)
+    expect_equal(compacted@root@exact[[1L]]@keys, c("a", "b"))
+    expect_equal(compacted@root@exact[[2L]]@keys, "c")
+    expect_equal(compacted@root@exact[[3L]]@keys, "d")
+    expect_equal(compacted@root@exact[[4L]]@keys, "e")
+    expect_error(schema_validate(compacted, list(d = 1L), name = "payload"), "payload\\$d.*invalid `tol` argument")
+    expect_error(schema_validate(compacted, list(e = 1L), name = "payload"), "payload\\$e.*invalid `tol` argument")
+})

@@ -1,15 +1,10 @@
 #' @include schema-doc.R
 
 schema_compact__normalize_check_args <- function(kind, args) {
-    fun <- tryCatch(
-        schema_utils__checkmate_fun(kind),
-        error = function(e) NULL
+    tryCatch(
+        schema_utils__normalize_check_args(kind, args),
+        error = function(e) args
     )
-    if (is.null(fun)) {
-        return(args)
-    }
-
-    schema_utils__normalize_checkmate_args(fun, args)
 }
 
 schema_compact__normalize_check_rule <- function(x) {

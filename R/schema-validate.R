@@ -6,6 +6,18 @@
 #' the same schema, flatten it once with [schema_flatten()] and reuse the
 #' flattened schema.
 #'
+#' `int` and `integerish` check rules validate finite real mathematical integers
+#' (`is.numeric(x)`) without R's 32-bit `integer` range cap, evaluating the
+#' stored IEEE-754 `double` value (`x == trunc(x)` by default, i.e. `tol = 0`).
+#' Exact consecutive integers are representable up to `+/-(2^53 - 1)`; finite
+#' doubles beyond that range have zero fractional part and are accepted under
+#' unbounded rules, though binary64 no longer distinguishes adjacent integers.
+#' Supply a positive `tol` explicitly when floating-point tolerance is desired.
+#' Non-numeric S3 objects (such as `Date`, `POSIXt`, `difftime`, `factor`),
+#' bit-packed `integer64` objects, and complex numbers (including
+#' zero-imaginary complex values such as `3+0i`) are rejected. Use
+#' `kind = "integer"` when strict 32-bit R `integer` storage mode is required.
+#'
 #' @param schema A `SchemaDoc`, `SchemaFlat`, or flattened schema node.
 #' @param x Input object to validate.
 #' @param mode One of `"assert"`, `"check"`, `"test"`, or `"expect"`.
@@ -122,15 +134,160 @@ schema_validate__branch_result <- function(branch, i, result) {
     sprintf("%s %s", schema_validate__branch_label(branch, i), result)
 }
 
+# Format checkmate-compatible type mismatch messages for custom whole-number checks.
+schema_validate__type_error <- function(expected, x, null_ok = FALSE) {
+    actual <- if (is.object(x)) paste(class(x), collapse = "/") else typeof(x)
+    sprintf(
+        "Must be of type '%s'%s, not '%s'",
+        expected,
+        if (isTRUE(null_ok)) " (or 'NULL')" else "",
+        actual
+    )
+}
+
+# Resolve `tol` using the shared default override and include schema path on invalid args.
+schema_validate__extract_tol <- function(kind, args, path) {
+    tol <- if ("tol" %in% names(args)) args$tol else schema_utils__check_default_overrides(kind)$tol
+    if (!schema_utils__is_allowed_numeric_class(tol)) {
+        stop(
+            sprintf("%s: invalid `tol` argument: %s", path, schema_validate__type_error("number", tol)),
+            call. = FALSE
+        )
+    }
+    res <- checkmate::check_number(tol, lower = 0)
+    if (!isTRUE(res)) {
+        stop(sprintf("%s: invalid `tol` argument: %s", path, res), call. = FALSE)
+    }
+    # Unclass numeric S3 objects (e.g. `units`) so `tol == 0` and tolerance
+    # comparisons operate on the underlying double value just like checkmate.
+    as.double(if (is.object(tol)) unclass(tol) else tol)
+}
+
+# Reject bit-packed `integer64` numeric bounds (`lower`/`upper`) whose raw
+# double bit patterns cannot be compared directly by checkmate.
+schema_validate__assert_bounds <- function(args, path) {
+    for (bound in c("lower", "upper")) {
+        if (bound %in% names(args) && inherits(args[[bound]], "integer64")) {
+            stop(
+                sprintf(
+                    "%s: invalid `%s` argument: %s",
+                    path,
+                    bound,
+                    schema_validate__type_error("number", args[[bound]])
+                ),
+                call. = FALSE
+            )
+        }
+    }
+    invisible(TRUE)
+}
+
+# Shared base check for `int` and `integerish`: reject `integer64` bounds and
+# inputs (whose bit-packed double storage cannot be compared directly as
+# IEEE-754 numbers) as well as non-numeric S3 objects (e.g. Date, POSIXt,
+# difftime) that check_number/check_numeric accept via double storage, delegate
+# finite bounds/length/missingness checks to checkmate, and rewrite checkmate's
+# 'number'/'numeric' label to match integerish diagnostics.
+schema_validate__check_whole_base <- function(x, args, check_fun, from_type, expected_type, path) {
+    schema_validate__assert_bounds(args, path)
+    if (!schema_utils__is_allowed_numeric_class(x)) {
+        return(schema_validate__type_error(expected_type, x, null_ok = isTRUE(args$null.ok)))
+    }
+
+    num_args <- if (length(args)) args[names(args) != "tol"] else list()
+    num_args$finite <- TRUE
+
+    res <- schema_validate__call_check(check_fun, x, args = num_args)
+    if (!isTRUE(res)) {
+        return(sub(
+            sprintf("^Must be of type '%s'", from_type),
+            sprintf("Must be of type '%s'", expected_type),
+            res
+        ))
+    }
+
+    TRUE
+}
+
+# Scalar whole-number validator (exact by default, >32-bit safe, honors explicit `tol`).
+schema_validate__check_int <- function(x, args, path) {
+    tol <- schema_validate__extract_tol("int", args, path)
+    res <- schema_validate__check_whole_base(
+        x,
+        args,
+        checkmate::check_number,
+        from_type = "number",
+        expected_type = "single integerish value",
+        path = path
+    )
+    if (!isTRUE(res)) {
+        return(res)
+    }
+
+    if (is.null(x)) {
+        return(TRUE)
+    }
+    # Unclass before `is.na()` and whole-number checks so S3 `is.na()` methods
+    # (e.g. haven::labelled_spss) cannot skip fractional checks on raw doubles.
+    raw_x <- if (is.object(x)) unclass(x) else x
+    if (is.na(raw_x) || schema_utils__is_whole_number(raw_x, tol = tol)) {
+        return(TRUE)
+    }
+
+    schema_validate__type_error("single integerish value", x, null_ok = isTRUE(args$null.ok))
+}
+
+# Vector whole-number validator (exact by default, >32-bit safe, honors explicit `tol`).
+schema_validate__check_integerish <- function(x, args, path) {
+    tol <- schema_validate__extract_tol("integerish", args, path)
+    res <- schema_validate__check_whole_base(
+        x,
+        args,
+        checkmate::check_numeric,
+        from_type = "numeric",
+        expected_type = "integerish",
+        path = path
+    )
+    if (!isTRUE(res)) {
+        return(res)
+    }
+
+    if (is.null(x)) {
+        return(TRUE)
+    }
+    # Unclass before `length()` / `is.na()` so S3 methods (e.g. custom `length`
+    # or `is.na`) cannot bypass whole-number checks on non-empty raw doubles.
+    raw_x <- if (is.object(x)) unclass(x) else x
+    if (!length(raw_x) || is.integer(raw_x)) {
+        return(TRUE)
+    }
+
+    non_na <- !is.na(raw_x)
+    if (!any(non_na)) {
+        return(TRUE)
+    }
+
+    ok <- schema_utils__is_whole_number(raw_x[non_na], tol = tol)
+    if (all(ok)) {
+        return(TRUE)
+    }
+
+    bad_idx <- which(non_na)[which(!ok)[[1L]]]
+    sprintf("Must be of type 'integerish', but element %d is not close to an integer", bad_idx)
+}
+
 schema_validate__rule <- function(value, x, path) {
-    schema_validate__prefix_message(
+    res <- switch(
+        value@kind,
+        int = schema_validate__check_int(x, value@args, path),
+        integerish = schema_validate__check_integerish(x, value@args, path),
         schema_validate__call_check(
             schema_utils__checkmate_fun(value@kind),
             x,
             args = value@args
-        ),
-        path
+        )
     )
+    schema_validate__prefix_message(res, path)
 }
 
 schema_validate__names_rule <- function(value, x, path) {
@@ -437,3 +594,5 @@ S7::method(schema_validate, SchemaDoc) <- function(schema, x, mode = "assert", n
     schema_validate(schema_flat__compile(schema), x, mode = mode, name = name, ...)
 }
 # }}}
+
+# vim: fdm=marker :

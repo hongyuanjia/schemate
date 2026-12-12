@@ -1998,3 +1998,268 @@ test_that("realistic multi-section workflow fixture keeps minimal x-schemate and
     bad_extra$unknown <- TRUE
     expect_false(schema_validate(restored, bad_extra, mode = "test"))
 })
+
+# Shared lock-like Draft 2020-12 fixture reused across pure export and file round-trip tests
+make_lock_like_int_schema <- function() {
+    list(
+        `$schema` = "https://json-schema.org/draft/2020-12/schema",
+        type = "object",
+        required = list("size", "sizes"),
+        properties = list(
+            size = list(type = list("integer", "null"), minimum = 0),
+            max_bytes = list(type = "integer", minimum = 2147483648, maximum = 9007199254740991),
+            sizes = list(type = "array", items = list(type = "integer", minimum = 0))
+        ),
+        additionalProperties = FALSE
+    )
+}
+
+test_that("Draft 2020-12 integer supports >32-bit mathematical integers across scalar, nullable, array, const, enum, and pure export", {
+    # Verify both SchemaDoc and compiled SchemaFlat produce identical results
+    expect_both <- function(doc, values, expected) {
+        flat <- schema_flatten(doc)
+        for (val in values) {
+            expect_identical(schema_validate(doc, val, mode = "test"), expected, info = deparse(val))
+            expect_identical(schema_validate(flat, val, mode = "test"), expected, info = paste("flat:", deparse(val)))
+        }
+    }
+
+    # 1. Scalar integer and nullable integer
+    int_doc <- from_json_schema(list(type = "integer"))
+    nullable_int_doc <- from_json_schema(list(type = list("integer", "null")))
+
+    valid_ints <- list(
+        0L,
+        42L,
+        2147483647L,
+        0,
+        42.0,
+        2147483648,
+        3221225472,
+        5368709121,
+        9007199254740991,
+        9007199254740992,
+        -3221225472
+    )
+    invalid_ints <- list(
+        12.5,
+        0.0001,
+        1e-9,
+        12.000000001,
+        3221225472.5,
+        NA,
+        NA_real_,
+        NA_integer_,
+        NaN,
+        Inf,
+        -Inf,
+        "42",
+        TRUE,
+        3 + 0i,
+        structure(1e-314, class = "integer64"),
+        as.Date("2025-01-01"),
+        as.POSIXct("2025-01-01", tz = "UTC"),
+        as.difftime(1, units = "hours")
+    )
+
+    expect_both(int_doc, valid_ints, TRUE)
+    expect_both(int_doc, c(invalid_ints, list(NULL)), FALSE)
+
+    expect_both(nullable_int_doc, c(valid_ints, list(NULL)), TRUE)
+    expect_both(nullable_int_doc, invalid_ints, FALSE)
+
+    # 2. minimum / maximum (<= 2^31 - 1 and > 2^31 - 1)
+    nonneg_size <- from_json_schema(list(type = list("integer", "null"), minimum = 0))
+    expect_both(nonneg_size, list(0L, 0, 2147483647L, 2147483648, 3221225472, 9007199254740991, NULL), TRUE)
+    expect_both(nonneg_size, list(-1L, -1, -3221225472, 1e-9, 3221225472.5, Inf, -Inf, NA_real_), FALSE)
+
+    large_bounds <- from_json_schema(list(
+        type = "integer",
+        minimum = 2147483648,
+        maximum = 9007199254740991
+    ))
+    expect_both(large_bounds, list(2147483648, 3221225472, 5368709121, 9007199254740991), TRUE)
+    expect_both(large_bounds, list(2147483647L, 2147483647, -3221225472, 9007199254740992, 3221225472.5), FALSE)
+
+    signed_large_bounds <- from_json_schema(list(
+        type = "integer",
+        minimum = -3221225472,
+        maximum = 3221225472
+    ))
+    expect_both(signed_large_bounds, list(-3221225472, 0L, 2147483648, 3221225472), TRUE)
+    expect_both(signed_large_bounds, list(-3221225473, 3221225473), FALSE)
+
+    # 3. Array of integer in both "json" and "r" representations
+    arr_schema <- list(
+        type = "array",
+        items = list(type = "integer", minimum = 0)
+    )
+    arr_json <- from_json_schema(arr_schema, representation = "json")
+    arr_r <- from_json_schema(arr_schema, representation = "r")
+
+    expect_both(arr_json, list(list(), list(0L, 2147483648, 3221225472, 9007199254740991)), TRUE)
+    expect_both(
+        arr_json,
+        list(
+            list(3221225472, -1),
+            list(3221225472, 1e-9),
+            list(3221225472, 3221225472.5),
+            list(3221225472, Inf),
+            list(as.difftime(1, units = "hours"))
+        ),
+        FALSE
+    )
+
+    expect_both(arr_r, list(integer(0), numeric(0), c(0L, 42L), c(0, 2147483648, 3221225472, 9007199254740991)), TRUE)
+    expect_both(
+        arr_r,
+        list(
+            c(3221225472, -1),
+            c(3221225472, 1e-9),
+            c(3221225472, 3221225472.5),
+            c(3221225472, NA_real_),
+            c(3221225472, Inf),
+            c(1 + 0i, 2 + 0i),
+            as.difftime(c(1, 2), units = "hours")
+        ),
+        FALSE
+    )
+
+    # 4. const and enum with >32-bit integers
+    const_typed <- from_json_schema(list(type = "integer", const = 3221225472))
+    expect_both(const_typed, list(3221225472), TRUE)
+    expect_both(const_typed, list(3221225471, 3221225473, 3221225472.5, "3221225472", NULL), FALSE)
+
+    const_untyped <- from_json_schema(list(const = 9007199254740991))
+    expect_both(const_untyped, list(9007199254740991), TRUE)
+    expect_both(const_untyped, list(9007199254740990, 9007199254740992, as.POSIXct(9007199254740991, origin = "1970-01-01", tz = "UTC"), NULL), FALSE)
+
+    enum_typed <- from_json_schema(list(type = "integer", enum = list(0L, 3221225472, 9007199254740991)))
+    expect_both(enum_typed, list(0L, 0, 3221225472, 9007199254740991), TRUE)
+    expect_both(enum_typed, list(1L, 3221225473, 3221225472.5, 1e-9, NULL), FALSE)
+
+    enum_mixed <- from_json_schema(list(enum = list(3221225472, 9007199254740991, NULL)))
+    expect_both(enum_mixed, list(3221225472, 9007199254740991, NULL), TRUE)
+    expect_both(enum_mixed, list(3221225473, 0, "3221225472"), FALSE)
+
+    # Fractional values within checkmate's default tol and bit-packed integer64 are rejected in JSON Schema keywords
+    expect_error(from_json_schema(list(type = "integer", const = 1e-9)), "contradicts `type`")
+    expect_error(from_json_schema(list(type = "string", minLength = 1 + 1e-9)), "non-negative integer")
+    expect_error(from_json_schema(list(type = "integer", minimum = structure(0, class = "integer64"))), "finite number")
+    expect_error(from_json_schema(list(type = "integer", const = structure(0, class = "integer64"))), "scalar values")
+
+    # 5. Pure Draft 2020-12 export (representation = "json" and "r", extensions = FALSE, zero x-schemate)
+    lock_like_schema <- make_lock_like_int_schema()
+
+    for (rep_mode in c("json", "r")) {
+        doc_rt <- from_json_schema(lock_like_schema, representation = rep_mode, extensions = FALSE)
+        exported <- to_json_schema(doc_rt, representation = rep_mode, extensions = FALSE)
+        expect_false(has_x_schemate(exported), info = rep_mode)
+        expect_equal(exported$properties$size$type, list("integer", "null"))
+        expect_equal(exported$properties$size$minimum, 0L)
+        expect_equal(exported$properties$max_bytes$type, "integer")
+        expect_equal(exported$properties$max_bytes$minimum, 2147483648)
+        expect_equal(exported$properties$max_bytes$maximum, 9007199254740991)
+        expect_equal(exported$properties$sizes$items$type, "integer")
+    }
+
+    # Explicit non-zero tol on int/integerish is preserved via x-schemate and rejected under extensions = FALSE
+    tol_int <- schema_doc(list(check = list(kind = "int", tol = sqrt(.Machine$double.eps))))
+    expect_error(to_json_schema(tol_int, extensions = FALSE))
+    tol_js <- to_json_schema(tol_int, extensions = TRUE)
+    expect_true(has_x_schemate(tol_js))
+    tol_rt <- from_json_schema(tol_js, extensions = TRUE)
+    expect_true(schema_validate(tol_rt, 1 + 1e-9, mode = "test"))
+    expect_false(schema_validate(from_json_schema(tol_js, extensions = FALSE), 1 + 1e-9, mode = "test"))
+
+    # Invalid non-numeric tol / bounds (e.g. Date) are rejected under extensions = FALSE;
+    # AsIs-wrapped numeric bounds are unwrapped to plain JSON numbers.
+    expect_error(
+        to_json_schema(schema_doc(list(check = list(kind = "int", tol = as.Date("1970-01-01")))), extensions = FALSE)
+    )
+    expect_error(
+        to_json_schema(schema_doc(list(check = list(kind = "int", lower = as.Date("1970-01-01")))), extensions = FALSE),
+        "Date"
+    )
+    asis_js <- to_json_schema(
+        schema_doc(list(check = list(kind = "int", lower = I(3221225472)))),
+        extensions = FALSE
+    )
+    expect_identical(asis_js$minimum, 3221225472)
+    expect_false(inherits(asis_js$minimum, "AsIs"))
+})
+
+test_that("schema_write() and schema_read() preserve >32-bit integer bounds and explicit tol precision", {
+    skip_if_not_installed("jsonlite")
+
+    tmp_files <- character()
+    on.exit(unlink(tmp_files), add = TRUE)
+    # Allocate a tracked temporary file cleaned up at test exit
+    new_tmp <- function(ext = ".json") {
+        p <- tempfile(fileext = ext)
+        tmp_files <<- c(tmp_files, p)
+        p
+    }
+
+    lock_like_schema <- make_lock_like_int_schema()
+
+    for (rep_mode in c("json", "r")) {
+        doc_rt <- from_json_schema(lock_like_schema, representation = rep_mode, extensions = FALSE)
+        tmp <- new_tmp(".schema.json")
+        schema_write(doc_rt, tmp, format = "json_schema", representation = rep_mode, extensions = FALSE)
+        reloaded <- schema_read(tmp, format = "json_schema", representation = rep_mode, extensions = FALSE)
+        reloaded_flat <- schema_flatten(reloaded)
+
+        valid_payload <- list(
+            size = 3221225472,
+            max_bytes = 9007199254740991,
+            sizes = if (identical(rep_mode, "json")) list(0L, 3221225472) else c(0, 3221225472)
+        )
+        expect_true(schema_validate(reloaded, valid_payload, mode = "test"), info = rep_mode)
+        expect_true(schema_validate(reloaded_flat, valid_payload, mode = "test"), info = rep_mode)
+
+        over_max <- valid_payload
+        over_max$max_bytes <- 9007199254740992
+        expect_false(schema_validate(reloaded, over_max, mode = "test"), info = rep_mode)
+
+        frac_size <- valid_payload
+        frac_size$size <- 3221225472.5
+        expect_false(schema_validate(reloaded, frac_size, mode = "test"), info = rep_mode)
+    }
+
+    # Fractional >32-bit bound preserves exact validation semantics across file round-trip
+    frac_bound_doc <- from_json_schema(list(type = "integer", minimum = 3221225472.00001))
+    expect_false(schema_validate(frac_bound_doc, 3221225472, mode = "test"))
+    expect_true(schema_validate(frac_bound_doc, 3221225473, mode = "test"))
+
+    for (fmt in c("schemate", "json_schema")) {
+        p <- new_tmp()
+        if (identical(fmt, "json_schema")) {
+            schema_write(frac_bound_doc, p, format = fmt, extensions = FALSE)
+        } else {
+            schema_write(frac_bound_doc, p, format = fmt)
+        }
+        rt <- schema_read(p, format = fmt)
+        expect_false(schema_validate(rt, 3221225472, mode = "test"), info = fmt)
+        expect_true(schema_validate(rt, 3221225473, mode = "test"), info = fmt)
+    }
+
+    # Explicit positive tol (including sqrt(.Machine$double.eps)) preserves exact boundary behavior across file round-trip
+    eps_tol <- sqrt(.Machine$double.eps)
+    tol_doc <- schema_doc(list(check = list(kind = "int", tol = eps_tol)))
+    expect_true(schema_validate(tol_doc, 1 + eps_tol, mode = "test"))
+    expect_false(schema_validate(tol_doc, 1 + 2 * eps_tol, mode = "test"))
+
+    for (fmt in c("schemate", "json_schema")) {
+        p <- new_tmp()
+        if (identical(fmt, "json_schema")) {
+            schema_write(tol_doc, p, format = fmt, extensions = TRUE)
+            rt <- schema_read(p, format = fmt, extensions = TRUE)
+        } else {
+            schema_write(tol_doc, p, format = fmt)
+            rt <- schema_read(p, format = fmt)
+        }
+        expect_true(schema_validate(rt, 1 + eps_tol, mode = "test"), info = fmt)
+        expect_false(schema_validate(rt, 1 + 2 * eps_tol, mode = "test"), info = fmt)
+    }
+})
