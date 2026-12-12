@@ -54,7 +54,37 @@ schema_utils__checkmate_args <- function(kind) {
     schema_utils__formal_args(schema_utils__checkmate_fun(kind))[-1L]
 }
 
-schema_utils__normalize_checkmate_args <- function(fun, args) {
+SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
+    int = list(tol = 0),
+    integerish = list(tol = 0)
+)
+
+schema_utils__is_whole_number <- function(x, tol = 0) {
+    if (is.integer(x)) {
+        return(!is.na(x))
+    }
+    if (!is.double(x)) {
+        return(rep(FALSE, length(x)))
+    }
+
+    ok <- is.finite(x)
+    if (!any(ok)) {
+        return(ok)
+    }
+
+    if (tol == 0) {
+        ok[ok] <- x[ok] == trunc(x[ok])
+    } else {
+        ok[ok] <- abs(x[ok] - round(x[ok])) <= tol
+    }
+    ok
+}
+
+schema_utils__check_default_overrides <- function(kind) {
+    schema_utils__coalesce(SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES[[kind]], list())
+}
+
+schema_utils__normalize_checkmate_args <- function(fun, args, default_overrides = list()) {
     if (!length(args)) {
         return(list())
     }
@@ -70,6 +100,18 @@ schema_utils__normalize_checkmate_args <- function(fun, args) {
 
     out <- list()
     for (name in names(matched)) {
+        if (name %in% names(default_overrides)) {
+            def_val <- default_overrides[[name]]
+            val <- matched[[name]]
+            if (
+                identical(val, def_val) ||
+                    (checkmate::test_number(val) && checkmate::test_number(def_val) && val == def_val)
+            ) {
+                next
+            }
+            out[[name]] <- val
+            next
+        }
         if (name %in% names(defaults) && !identical(defaults[[name]], quote(expr = ))) {
             def_expr <- defaults[[name]]
             if (identical(matched[[name]], def_expr)) {
@@ -87,7 +129,11 @@ schema_utils__normalize_checkmate_args <- function(fun, args) {
 }
 
 schema_utils__normalize_check_args <- function(kind, args) {
-    schema_utils__normalize_checkmate_args(schema_utils__checkmate_fun(kind), args)
+    schema_utils__normalize_checkmate_args(
+        schema_utils__checkmate_fun(kind),
+        args,
+        default_overrides = schema_utils__check_default_overrides(kind)
+    )
 }
 
 schema_utils__normalize_names_args <- function(args) {

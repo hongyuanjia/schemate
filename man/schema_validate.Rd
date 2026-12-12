@@ -29,6 +29,14 @@ expectation object.
 the same schema, flatten it once with \code{\link[=schema_flatten]{schema_flatten()}} and reuse the
 flattened schema.
 }
+\details{
+\code{int} and \code{integerish} check rules validate finite mathematical integers
+without R's 32-bit \code{integer} range cap (supporting exact IEEE-754 integers
+up to \verb{+/-(2^53 - 1)} when stored as \code{double}). By default they require exact
+whole numbers (\code{tol = 0}); supply a positive \code{tol} explicitly when
+floating-point tolerance is desired. Use \code{kind = "integer"} when strict
+32-bit R \code{integer} storage mode is required.
+}
 \examples{
 schema <- schema_doc(list(
     check = list(kind = "list"),

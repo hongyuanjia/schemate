@@ -165,12 +165,12 @@ schema_json_schema__unescape_pointer_token <- function(token) {
 
 schema_json_schema__is_whole_number <- function(x) {
     checkmate::test_number(x, finite = TRUE) &&
-        abs(x - round(x)) <= sqrt(.Machine$double.eps)
+        schema_utils__is_whole_number(x)
 }
 
 schema_json_schema__to_safe_int <- function(val) {
     if (schema_json_schema__is_whole_number(val) && abs(val) <= .Machine$integer.max) {
-        return(as.integer(round(val)))
+        return(as.integer(val))
     }
     val
 }
@@ -1883,6 +1883,11 @@ schema_json_schema__import_node <- function(
 #' `from_json_schema()` converts a parsed JSON Schema (Draft 2020-12) R list
 #' into a `SchemaDoc`. It accepts both lists parsed with
 #' `jsonlite::fromJSON(..., simplifyVector = FALSE)` and hand-authored R lists.
+#'
+#' JSON Schema `"integer"` nodes map to `int` (scalars) and `integerish`
+#' (homogeneous atomic arrays under `representation = "r"`), validating finite
+#' exact mathematical integers without a 32-bit limit (exact IEEE-754 integers
+#' up to `+/-(2^53 - 1)` in R `double`).
 #'
 #' Unsupported Draft 2020-12 keywords (such as `format`, `if`/`then`/`else`,
 #' `dependentRequired`, `unevaluatedProperties`, `contains`, `propertyNames`,

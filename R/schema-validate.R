@@ -6,6 +6,13 @@
 #' the same schema, flatten it once with [schema_flatten()] and reuse the
 #' flattened schema.
 #'
+#' `int` and `integerish` check rules validate finite mathematical integers
+#' without R's 32-bit `integer` range cap (supporting exact IEEE-754 integers
+#' up to `+/-(2^53 - 1)` when stored as `double`). By default they require exact
+#' whole numbers (`tol = 0`); supply a positive `tol` explicitly when
+#' floating-point tolerance is desired. Use `kind = "integer"` when strict
+#' 32-bit R `integer` storage mode is required.
+#'
 #' @param schema A `SchemaDoc`, `SchemaFlat`, or flattened schema node.
 #' @param x Input object to validate.
 #' @param mode One of `"assert"`, `"check"`, `"test"`, or `"expect"`.
@@ -122,15 +129,105 @@ schema_validate__branch_result <- function(branch, i, result) {
     sprintf("%s %s", schema_validate__branch_label(branch, i), result)
 }
 
+schema_validate__type_error <- function(expected, x, null_ok = FALSE) {
+    actual <- if (is.object(x)) paste(class(x), collapse = "/") else typeof(x)
+    sprintf(
+        "Must be of type '%s'%s, not '%s'",
+        expected,
+        if (isTRUE(null_ok)) " (or 'NULL')" else "",
+        actual
+    )
+}
+
+schema_validate__extract_tol <- function(args) {
+    tol <- if ("tol" %in% names(args)) args$tol else 0
+    checkmate::assert_number(tol, lower = 0)
+    tol
+}
+
+schema_validate__check_whole_base <- function(x, args, check_fun, from_type, expected_type) {
+    if (inherits(x, c("Date", "POSIXt"))) {
+        return(schema_validate__type_error(expected_type, x, null_ok = isTRUE(args$null.ok)))
+    }
+
+    num_args <- if (length(args)) args[names(args) != "tol"] else list()
+    num_args$finite <- TRUE
+
+    res <- schema_validate__call_check(check_fun, x, args = num_args)
+    if (!isTRUE(res)) {
+        return(sub(
+            sprintf("^Must be of type '%s'", from_type),
+            sprintf("Must be of type '%s'", expected_type),
+            res
+        ))
+    }
+
+    TRUE
+}
+
+schema_validate__check_int <- function(x, args) {
+    tol <- schema_validate__extract_tol(args)
+    res <- schema_validate__check_whole_base(
+        x,
+        args,
+        checkmate::check_number,
+        from_type = "number",
+        expected_type = "single integerish value"
+    )
+    if (!isTRUE(res)) {
+        return(res)
+    }
+
+    if (is.null(x) || is.na(x) || schema_utils__is_whole_number(x, tol = tol)) {
+        return(TRUE)
+    }
+
+    schema_validate__type_error("single integerish value", x, null_ok = isTRUE(args$null.ok))
+}
+
+schema_validate__check_integerish <- function(x, args) {
+    tol <- schema_validate__extract_tol(args)
+    res <- schema_validate__check_whole_base(
+        x,
+        args,
+        checkmate::check_numeric,
+        from_type = "numeric",
+        expected_type = "integerish"
+    )
+    if (!isTRUE(res)) {
+        return(res)
+    }
+
+    if (is.null(x) || !length(x) || is.integer(x)) {
+        return(TRUE)
+    }
+
+    non_na <- !is.na(x)
+    if (!any(non_na)) {
+        return(TRUE)
+    }
+
+    ok <- schema_utils__is_whole_number(x[non_na], tol = tol)
+    if (all(ok)) {
+        return(TRUE)
+    }
+
+    bad_idx <- which(non_na)[which(!ok)[[1L]]]
+    sprintf("Must be of type 'integerish', but element %d is not close to an integer", bad_idx)
+}
+
 schema_validate__rule <- function(value, x, path) {
-    schema_validate__prefix_message(
+    res <- switch(
+        value@kind,
+        int = schema_validate__check_int(x, value@args),
+        integerish = schema_validate__check_integerish(x, value@args),
         schema_validate__call_check(
             schema_utils__checkmate_fun(value@kind),
             x,
             args = value@args
-        ),
-        path
+        )
     )
+    schema_validate__prefix_message(res, path)
 }
 
 schema_validate__names_rule <- function(value, x, path) {
@@ -437,3 +534,5 @@ S7::method(schema_validate, SchemaDoc) <- function(schema, x, mode = "assert", n
     schema_validate(schema_flat__compile(schema), x, mode = mode, name = name, ...)
 }
 # }}}
+
+# vim: fdm=marker :

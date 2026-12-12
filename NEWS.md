@@ -13,6 +13,10 @@
 1. Improve validation diagnostics for `all`, `any`, `one`, and `not`
    combinators, [#2](https://github.com/hongyuanjia/schemate/pull/2).
 2. Match S7 base classes in checkmate rules.
+3. Validate `int` and `integerish` rules as exact finite mathematical integers
+   by default (`tol = 0`), supporting >32-bit integers (exact IEEE-754 integers
+   up to `±(2^53 - 1)`) for Draft 2020-12 JSON Schema `"integer"` compatibility
+   while honoring explicit positive `tol` values.
 
 # schemate 0.1.1
 

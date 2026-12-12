@@ -36,6 +36,11 @@ into a \code{SchemaDoc}. It accepts both lists parsed with
 \code{jsonlite::fromJSON(..., simplifyVector = FALSE)} and hand-authored R lists.
 }
 \details{
+JSON Schema \code{"integer"} nodes map to \code{int} (scalars) and \code{integerish}
+(homogeneous atomic arrays under \code{representation = "r"}), validating finite
+exact mathematical integers without a 32-bit limit (exact IEEE-754 integers
+up to \verb{+/-(2^53 - 1)} in R \code{double}).
+
 Unsupported Draft 2020-12 keywords (such as \code{format}, \code{if}/\code{then}/\verb{else},
 \code{dependentRequired}, \code{unevaluatedProperties}, \code{contains}, \code{propertyNames},
 \code{multipleOf}, \code{exclusiveMinimum}, \code{exclusiveMaximum}, remote \verb{$ref}, or

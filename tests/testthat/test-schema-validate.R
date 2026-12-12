@@ -273,3 +273,69 @@ test_that("schema_validate handles wide exact field schemas", {
         "payload\\$f150"
     )
 })
+
+test_that("schema_validate handles >32-bit exact integers and explicit tol for int and integerish", {
+    int_doc <- schema_doc(list(check = list(kind = "int", lower = -3221225472, upper = 9007199254740991)))
+    int_flat <- schema_flatten(int_doc)
+    for (s in list(int_doc, int_flat)) {
+        expect_true(schema_validate(s, 0L, mode = "test"))
+        expect_true(schema_validate(s, 3221225472, mode = "test"))
+        expect_true(schema_validate(s, 9007199254740991, mode = "test"))
+        expect_true(schema_validate(s, -3221225472, mode = "test"))
+        expect_false(schema_validate(s, 1e-9, mode = "test"))
+        expect_false(schema_validate(s, 3221225472.5, mode = "test"))
+        expect_false(schema_validate(s, Inf, mode = "test"))
+        expect_false(schema_validate(s, as.Date("2025-01-01"), mode = "test"))
+        expect_false(schema_validate(s, as.POSIXct("2025-01-01", tz = "UTC"), mode = "test"))
+        expect_match(schema_validate(s, 3221225472.5, mode = "check", name = "size"), "single integerish value")
+        expect_match(schema_validate(s, as.Date("2025-01-01"), mode = "check", name = "size"), "Date")
+    }
+
+    na_ok_int <- schema_doc(list(check = list(kind = "int", na.ok = TRUE, null.ok = TRUE)))
+    expect_true(schema_validate(na_ok_int, NA_real_, mode = "test"))
+    expect_true(schema_validate(na_ok_int, NULL, mode = "test"))
+    expect_true(schema_validate(na_ok_int, 3221225472, mode = "test"))
+    expect_false(schema_validate(na_ok_int, 1e-9, mode = "test"))
+
+    tol_int <- schema_doc(list(check = list(kind = "int", tol = 1e-6)))
+    expect_true(schema_validate(tol_int, 12 + 1e-9, mode = "test"))
+    expect_true(schema_validate(tol_int, 3221225472, mode = "test"))
+    expect_false(schema_validate(tol_int, 12.01, mode = "test"))
+
+    vec_doc <- schema_doc(list(
+        check = list(kind = "integerish", lower = 0, any.missing = FALSE, unique = TRUE, sorted = TRUE)
+    ))
+    vec_flat <- schema_flatten(vec_doc)
+    for (s in list(vec_doc, vec_flat)) {
+        expect_true(schema_validate(s, c(0, 2147483648, 3221225472, 9007199254740991), mode = "test"))
+        expect_false(schema_validate(s, c(3221225472, 3221225472), mode = "test"))
+        expect_false(schema_validate(s, c(3221225472, 2147483648), mode = "test"))
+        expect_false(schema_validate(s, c(0, 1e-9), mode = "test"))
+        expect_false(schema_validate(s, c(0, 3221225472.5), mode = "test"))
+        expect_false(schema_validate(s, as.Date("2025-01-01"), mode = "test"))
+        expect_match(
+            schema_validate(s, c(0, 3221225472.5), mode = "check", name = "sizes"),
+            "element 2 is not close to an integer"
+        )
+    }
+
+    vec_na_ok <- schema_doc(list(check = list(kind = "integerish", any.missing = TRUE, null.ok = TRUE)))
+    expect_true(schema_validate(vec_na_ok, c(3221225472, NA_real_), mode = "test"))
+    expect_true(schema_validate(vec_na_ok, NA, mode = "test"))
+    expect_true(schema_validate(vec_na_ok, NULL, mode = "test"))
+    expect_false(schema_validate(vec_na_ok, c(NA_real_, 3221225472.5), mode = "test"))
+
+    # Compacting distinguishes exact tol = 0 from non-zero tol = sqrt(.Machine$double.eps)
+    cmp_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        fields = list(
+            a = list(check = list(kind = "int")),
+            b = list(check = list(kind = "int", tol = 0)),
+            c = list(check = list(kind = "int", tol = sqrt(.Machine$double.eps)))
+        )
+    ))
+    compacted <- schema_compact(cmp_doc)
+    expect_equal(length(compacted@root@exact), 2L)
+    expect_equal(compacted@root@exact[[1L]]@keys, c("a", "b"))
+    expect_equal(compacted@root@exact[[2L]]@keys, "c")
+})

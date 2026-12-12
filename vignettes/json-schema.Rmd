@@ -255,7 +255,7 @@ try(to_json_schema(r_only, extensions = FALSE))
 | `allOf`, `anyOf`, `oneOf`, `not` | `all`, `any`, `one`, `not` |
 | `description` | node `@desc` |
 | `type: "string"`, `minLength`, `maxLength`, `pattern` | `string` (`min.chars`, `max.chars`, `pattern`) |
-| `type: "number"` / `"integer"`, `minimum`, `maximum` | `number` (`finite = TRUE` unless doubly bounded) / `int` (`lower`, `upper`) |
+| `type: "number"` / `"integer"`, `minimum`, `maximum` | `number` (`finite = TRUE` unless doubly bounded) / `int` (`lower`, `upper`; exact finite whole numbers, including >32-bit values up to IEEE-754 safe integer `±(2^53 - 1)`) |
 | `type: "boolean"`, `type: "null"`, `{}` | `flag`, `null`, `vector(null.ok = TRUE)` |
 | `type: ["<T>", "null"]` | `null.ok = TRUE` on scalar/atomic leaves, or `any(..., null)` on containers |
 | `enum` (strings / nullable strings / mixed scalars), scalar `const` | `choice` / `true` / `false` / `null` / bounded `int` or `number` / `any` |
