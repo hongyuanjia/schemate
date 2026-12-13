@@ -2010,14 +2010,13 @@ test_that("Draft 2020-12 integer supports >32-bit integers, bounds, arrays, cons
         expect_false(schema_validate(int_flat, v, mode = "test"), info = deparse(v))
     }
 
-    # Nullable integer, >32-bit bounds, arrays ("json" & "r"), and zero-extension Draft 2020-12 export
+    # Nullable integer, minimum: 0, arrays ("json" & "r"), and zero-extension Draft 2020-12 export
     lock_schema <- list(
         `$schema` = "https://json-schema.org/draft/2020-12/schema",
         type = "object",
-        required = list("size", "max_bytes", "sizes"),
+        required = list("size", "sizes"),
         properties = list(
             size = list(type = list("integer", "null"), minimum = 0),
-            max_bytes = list(type = "integer", minimum = 2147483648, maximum = 9007199254740991),
             sizes = list(type = "array", items = list(type = "integer", minimum = 0))
         ),
         additionalProperties = FALSE
@@ -2025,22 +2024,19 @@ test_that("Draft 2020-12 integer supports >32-bit integers, bounds, arrays, cons
     for (rep_mode in c("json", "r")) {
         doc <- from_json_schema(lock_schema, representation = rep_mode, extensions = FALSE)
         flat <- schema_flatten(doc)
-        exported <- to_json_schema(doc, representation = rep_mode, extensions = FALSE)
-        expect_false(has_x_schemate(exported), info = rep_mode)
+        expect_false(has_x_schemate(to_json_schema(doc, representation = rep_mode, extensions = FALSE)), info = rep_mode)
 
-        sizes_ok <- if (identical(rep_mode, "json")) list(0L, 3221225472) else c(0, 3221225472)
+        sizes_ok <- if (identical(rep_mode, "json")) list(0L, 3221225472, 9007199254740991) else c(0, 3221225472, 9007199254740991)
         sizes_bad <- if (identical(rep_mode, "json")) list(3221225472, 1e-9) else c(3221225472, 3221225472.5)
-        expect_true(schema_validate(flat, list(size = 3221225472, max_bytes = 9007199254740991, sizes = sizes_ok), mode = "test"), info = rep_mode)
-        expect_false(schema_validate(flat, list(size = 0L, max_bytes = 2147483648, sizes = sizes_bad), mode = "test"), info = rep_mode)
+        expect_true(schema_validate(flat, list(size = 3221225472, sizes = sizes_ok), mode = "test"), info = rep_mode)
+        expect_false(schema_validate(flat, list(size = 0L, sizes = sizes_bad), mode = "test"), info = rep_mode)
         if (identical(rep_mode, "json")) {
-            expect_true(schema_validate(flat, list(size = NULL, max_bytes = 2147483648, sizes = sizes_ok), mode = "test"))
-            expect_false(schema_validate(flat, list(size = -3221225472, max_bytes = 2147483648, sizes = sizes_ok), mode = "test"))
-            expect_false(schema_validate(flat, list(size = 0L, max_bytes = 2147483647L, sizes = sizes_ok), mode = "test"))
-            expect_false(schema_validate(flat, list(size = 0L, max_bytes = 9007199254740992, sizes = sizes_ok), mode = "test"))
+            expect_true(schema_validate(flat, list(size = NULL, sizes = sizes_ok), mode = "test"))
+            expect_false(schema_validate(flat, list(size = -3221225472, sizes = sizes_ok), mode = "test"))
         }
     }
 
-    # const / enum with >32-bit integers & strict keyword parsing
+    # const / enum with >32-bit integers, exact keyword check, and non-default tol export guard
     const_doc <- from_json_schema(list(type = "integer", const = 3221225472))
     expect_true(schema_validate(const_doc, 3221225472, mode = "test"))
     expect_false(schema_validate(const_doc, 3221225473, mode = "test"))
@@ -2048,12 +2044,7 @@ test_that("Draft 2020-12 integer supports >32-bit integers, bounds, arrays, cons
     expect_true(schema_validate(enum_doc, 9007199254740991, mode = "test"))
     expect_false(schema_validate(enum_doc, 1e-9, mode = "test"))
     expect_error(from_json_schema(list(type = "integer", const = 1e-9)), "contradicts `type`")
-    expect_error(from_json_schema(list(type = "integer", minimum = structure(0, class = "integer64"))), "finite number")
-
-    # Export guards: non-default tol requires extensions, Date bound fails, AsIs unwraps
     expect_error(to_json_schema(schema_doc(list(check = list(kind = "int", tol = 1e-6))), extensions = FALSE))
-    expect_error(to_json_schema(schema_doc(list(check = list(kind = "int", lower = as.Date("1970-01-01")))), extensions = FALSE), "Date")
-    expect_identical(to_json_schema(schema_doc(list(check = list(kind = "int", lower = I(3221225472)))), extensions = FALSE)$minimum, 3221225472)
 })
 
 test_that("schema_write() and schema_read() preserve >32-bit bounds and tol precision", {

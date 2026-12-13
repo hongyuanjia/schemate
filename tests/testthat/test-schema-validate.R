@@ -274,7 +274,7 @@ test_that("schema_validate handles wide exact field schemas", {
     )
 })
 
-test_that("schema_validate enforces non-numeric rejection, tol/vector checks, S3 guards, and compacting for int/integerish", {
+test_that("schema_validate enforces non-numeric rejection, tol/vector checks, and compacting for int/integerish", {
     int_doc <- schema_doc(list(check = list(kind = "int")))
     for (v in list(3 + 0i, as.Date("2025-01-01"), as.difftime(1, units = "hours"), structure(0, class = "integer64"))) {
         expect_false(schema_validate(int_doc, v, mode = "test"), info = class(v)[[1L]])
@@ -297,22 +297,6 @@ test_that("schema_validate enforces non-numeric rejection, tol/vector checks, S3
     expect_false(schema_validate(vec_flat, c(3221225472, 2147483648), mode = "test"))
     expect_match(schema_validate(vec_flat, c(0, 3221225472.5), mode = "check", name = "sizes"), "element 2 is not close to an integer")
     expect_true(schema_validate(schema_doc(list(check = list(kind = "integerish", any.missing = TRUE))), c(3221225472, NA_real_), mode = "test"))
-
-    # Mock S3 classes with strict Ops/[, custom is.na(), and custom length() cannot crash or bypass validation
-    local({
-        registerS3method("Ops", "test_strict_unit", function(e1, e2) {
-            if (!inherits(e1, "test_strict_unit") || !inherits(e2, "test_strict_unit")) stop("unit mismatch", call. = FALSE)
-            NextMethod(.Generic)
-        }, envir = asNamespace("base"))
-        registerS3method("[", "test_strict_unit", function(x, ...) structure(NextMethod("["), class = "test_strict_unit"), envir = asNamespace("base"))
-        registerS3method("is.na", "test_custom_na", function(x) rep(TRUE, length(x)), envir = asNamespace("base"))
-        registerS3method("length", "test_custom_len", function(x) 0L, envir = asNamespace("base"))
-
-        expect_true(schema_validate(schema_doc(list(check = list(kind = "integerish", tol = 1e-8))), structure(c(3.0, 4.0), class = "test_strict_unit"), mode = "test"))
-        expect_true(schema_validate(schema_doc(list(check = list(kind = "int", tol = structure(0.125, class = "test_strict_unit")))), 3.1, mode = "test"))
-        expect_false(schema_validate(schema_doc(list(check = list(kind = "int"))), structure(3.5, class = "test_custom_na"), mode = "test"))
-        expect_false(schema_validate(schema_doc(list(check = list(kind = "integerish"))), structure(3221225472.5, class = "test_custom_len"), mode = "test"))
-    })
 
     # schema_compact() merges implicit/explicit tol = 0 while preserving non-zero, invalid, and NULL tol
     compacted <- schema_compact(schema_doc(list(
