@@ -1998,3 +1998,67 @@ test_that("realistic multi-section workflow fixture keeps minimal x-schemate and
     bad_extra$unknown <- TRUE
     expect_false(schema_validate(restored, bad_extra, mode = "test"))
 })
+
+test_that("Draft 2020-12 integer supports >32-bit integers, bounds, arrays, const/enum, and pure export", {
+    # Scalar >32-bit integers, exact tol = 0, and SchemaDoc/SchemaFlat parity
+    int_doc <- from_json_schema(list(type = "integer"))
+    int_flat <- schema_flatten(int_doc)
+    expect_true(schema_validate(int_doc, 3221225472, mode = "test"))
+    expect_false(schema_validate(int_doc, 1e-9, mode = "test"))
+    expect_true(schema_validate(int_flat, -3221225472, mode = "test"))
+    for (v in list(1e-9, Inf, NA_real_, NULL)) {
+        expect_false(schema_validate(int_flat, v, mode = "test"), info = deparse(v))
+    }
+
+    # Nullable integer, minimum: 0, arrays ("json" & "r"), and zero-extension Draft 2020-12 export
+    lock_schema <- list(
+        `$schema` = "https://json-schema.org/draft/2020-12/schema",
+        type = "object",
+        required = list("size", "sizes"),
+        properties = list(
+            size = list(type = list("integer", "null"), minimum = 0),
+            sizes = list(type = "array", items = list(type = "integer", minimum = 0))
+        ),
+        additionalProperties = FALSE
+    )
+    for (rep_mode in c("json", "r")) {
+        doc <- from_json_schema(lock_schema, representation = rep_mode, extensions = FALSE)
+        flat <- schema_flatten(doc)
+        expect_false(has_x_schemate(to_json_schema(doc, representation = rep_mode, extensions = FALSE)), info = rep_mode)
+
+        sizes_ok <- if (identical(rep_mode, "json")) list(0L, 3221225472, 9007199254740991) else c(0, 3221225472, 9007199254740991)
+        sizes_bad <- if (identical(rep_mode, "json")) list(3221225472, 1e-9) else c(3221225472, 3221225472.5)
+        expect_true(schema_validate(flat, list(size = 3221225472, sizes = sizes_ok), mode = "test"), info = rep_mode)
+        expect_false(schema_validate(flat, list(size = 0L, sizes = sizes_bad), mode = "test"), info = rep_mode)
+        if (identical(rep_mode, "json")) {
+            expect_true(schema_validate(flat, list(size = NULL, sizes = sizes_ok), mode = "test"))
+            expect_false(schema_validate(flat, list(size = -3221225472, sizes = sizes_ok), mode = "test"))
+        }
+    }
+
+    # const / enum with >32-bit integers, exact keyword check, and non-default tol export guard
+    const_doc <- from_json_schema(list(type = "integer", const = 3221225472))
+    expect_true(schema_validate(const_doc, 3221225472, mode = "test"))
+    expect_false(schema_validate(const_doc, 3221225473, mode = "test"))
+    enum_doc <- from_json_schema(list(type = "integer", enum = list(0L, 3221225472, 9007199254740991)))
+    expect_true(schema_validate(enum_doc, 9007199254740991, mode = "test"))
+    expect_false(schema_validate(enum_doc, 1e-9, mode = "test"))
+    expect_error(from_json_schema(list(type = "integer", const = 1e-9)), "contradicts `type`")
+    expect_error(to_json_schema(schema_doc(list(check = list(kind = "int", tol = 1e-6))), extensions = FALSE))
+})
+
+test_that("schema_write() and schema_read() preserve >32-bit bounds and tol precision", {
+    skip_if_not_installed("jsonlite")
+    tmp <- tempfile(fileext = ".schema.json")
+    on.exit(unlink(tmp), add = TRUE)
+
+    eps_tol <- sqrt(.Machine$double.eps)
+    doc <- schema_doc(list(check = list(kind = "int", lower = 3221225472.00001, upper = 9007199254740991, tol = eps_tol)))
+    schema_write(doc, tmp, format = "json_schema", extensions = TRUE)
+
+    expect_identical(
+        schema_read(tmp, format = "json_schema", extensions = TRUE)@root@value@args[c("lower", "upper", "tol")],
+        list(lower = 3221225472.00001, upper = 9007199254740991, tol = eps_tol)
+    )
+    expect_null(schema_read(tmp, format = "json_schema", extensions = FALSE)@root@value@args$tol)
+})

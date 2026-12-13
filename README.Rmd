@@ -14,10 +14,15 @@ schema DSL for R data. It can infer schemas from example objects, edit schema
 documents, save them as JSON, read them back, and validate new inputs against
 the schema.
 
-During validation, each `check` node is translated to the corresponding
-`checkmate::check_*()` call. For example, `"check": { "kind": "int", "lower": 1 }`
-validates a value with `checkmate::check_int(x, lower = 1)` at the matched input
-path.
+During validation, check nodes map to `checkmate::check_*()` rules (for example,
+`"check": { "kind": "string", "min.chars": 1 }` validates a value with
+`checkmate::check_string(x, min.chars = 1)` at the matched input path). As a
+Draft 2020-12 compatibility refinement, `int` and `integerish` are evaluated by
+`schemate`'s exact whole-number validator so they support finite real
+mathematical integers beyond R's 32-bit `integer` limit (exact IEEE-754 integers
+up to `±(2^53 - 1)` when stored as `double`) with `tol = 0` by default unless a
+positive `tol` is supplied explicitly; use `kind = "integer"` when strict 32-bit
+R `integer` storage mode is required.
 
 The package is meant for package authors and pipeline authors who want a compact
 R-native schema format without taking on external JavaScript validator

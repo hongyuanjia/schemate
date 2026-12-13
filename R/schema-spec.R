@@ -33,7 +33,7 @@ SchemaRuleCheck <- S7::new_class(
     ),
     validator = function(self) {
         if (length(self@args)) {
-            schema_utils__checkmate_result(
+            msg <- schema_utils__checkmate_result(
                 checkmate::check_subset(
                     names(self@args),
                     schema_utils__checkmate_args(self@kind),
@@ -41,6 +41,22 @@ SchemaRuleCheck <- S7::new_class(
                 ),
                 sprintf("invalid arguments for check kind `%s`", self@kind)
             )
+            if (!is.null(msg)) {
+                return(msg)
+            }
+            # Reject bit-packed `integer64` numeric parameters at construction so
+            # they cannot bypass validation or round-trip through JSON serialization.
+            if (self@kind %in% c("int", "integerish")) {
+                for (arg_nm in intersect(names(self@args), c("lower", "upper", "tol"))) {
+                    if (inherits(self@args[[arg_nm]], "integer64")) {
+                        return(sprintf(
+                            "argument `%s` for check kind `%s` must be a numeric value, not 'integer64'",
+                            arg_nm,
+                            self@kind
+                        ))
+                    }
+                }
+            }
         }
     }
 )

@@ -164,13 +164,13 @@ schema_json_schema__unescape_pointer_token <- function(token) {
 }
 
 schema_json_schema__is_whole_number <- function(x) {
-    checkmate::test_number(x, finite = TRUE) &&
-        abs(x - round(x)) <= sqrt(.Machine$double.eps)
+    schema_utils__is_finite_number(x) &&
+        schema_utils__is_whole_number(x)
 }
 
 schema_json_schema__to_safe_int <- function(val) {
     if (schema_json_schema__is_whole_number(val) && abs(val) <= .Machine$integer.max) {
-        return(as.integer(round(val)))
+        return(as.integer(val))
     }
     val
 }
@@ -186,7 +186,7 @@ schema_json_schema__assert_nonneg_int <- function(x, keyword, path) {
 }
 
 schema_json_schema__assert_number <- function(x, keyword, path) {
-    if (!checkmate::test_number(x, finite = TRUE)) {
+    if (!schema_utils__is_finite_number(x)) {
         schema_json_schema__error(
             path,
             sprintf("Keyword `%s` must be a finite number.", keyword)
@@ -635,7 +635,7 @@ schema_json_schema__scalar_type <- function(val) {
     if (checkmate::test_flag(val)) {
         return("boolean")
     }
-    if (checkmate::test_number(val, finite = TRUE)) {
+    if (schema_utils__is_finite_number(val)) {
         if (is.integer(val) || schema_json_schema__is_whole_number(val)) {
             return("integer")
         }
@@ -670,7 +670,7 @@ schema_json_schema__scalar_to_node <- function(val, preferred_types = NULL, desc
         use_int <- if (!is.null(preferred_types)) {
             ("integer" %in% preferred_types) && !("number" %in% preferred_types)
         } else {
-            is.integer(val)
+            schema_json_schema__is_whole_number(val)
         }
         kind <- if (use_int) "int" else "number"
         bound <- if (use_int) schema_json_schema__to_safe_int(val) else val
@@ -1883,6 +1883,11 @@ schema_json_schema__import_node <- function(
 #' `from_json_schema()` converts a parsed JSON Schema (Draft 2020-12) R list
 #' into a `SchemaDoc`. It accepts both lists parsed with
 #' `jsonlite::fromJSON(..., simplifyVector = FALSE)` and hand-authored R lists.
+#'
+#' JSON Schema `"integer"` nodes map to `int` (scalars) and `integerish`
+#' (homogeneous atomic arrays under `representation = "r"`), validating finite
+#' exact mathematical integers without a 32-bit limit (exact IEEE-754 integers
+#' up to `+/-(2^53 - 1)` in R `double`).
 #'
 #' Unsupported Draft 2020-12 keywords (such as `format`, `if`/`then`/`else`,
 #' `dependentRequired`, `unevaluatedProperties`, `contains`, `propertyNames`,

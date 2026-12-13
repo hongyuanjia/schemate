@@ -238,12 +238,38 @@ schema_json_schema__apply_string_args <- function(out, args, path, extensions) {
     out
 }
 
-schema_json_schema__apply_number_args <- function(out, args, is_int) {
-    if (!is.null(args$lower) && is.finite(args$lower)) {
-        out$minimum <- if (is_int) schema_json_schema__to_safe_int(args$lower) else args$lower
-    }
-    if (!is.null(args$upper) && is.finite(args$upper)) {
-        out$maximum <- if (is_int) schema_json_schema__to_safe_int(args$upper) else args$upper
+schema_json_schema__apply_number_args <- function(out, args, is_int, path = "$", extensions = TRUE) {
+    for (pair in list(c("lower", "minimum"), c("upper", "maximum"))) {
+        arg_nm <- pair[[1L]]
+        kw_nm <- pair[[2L]]
+        val <- args[[arg_nm]]
+        if (is.null(val)) {
+            next
+        }
+        # Infinite numeric bounds represent unbounded sides in checkmate and map
+        # to omitted JSON Schema `minimum`/`maximum`.
+        if (schema_utils__is_allowed_numeric_class(val) && checkmate::test_number(val) && !is.finite(val)) {
+            next
+        }
+        # Reject non-finite/non-numeric bounds (e.g. `integer64`, `Date`) in pure
+        # export; under `extensions = TRUE`, omit the invalid standard keyword so
+        # `x-schemate` preserves the original rule without emitting invalid JSON.
+        if (!schema_utils__is_finite_number(val)) {
+            if (!extensions) {
+                schema_json_schema__export_error(
+                    path,
+                    sprintf(
+                        "Bound `%s` of class `%s` cannot be exported as a JSON number.",
+                        arg_nm,
+                        paste(class(val), collapse = "/")
+                    )
+                )
+            }
+            next
+        }
+        # Strip attributes (e.g. `AsIs` from `I()`) so jsonlite never boxes the bound as a JSON array.
+        plain_val <- as.double(if (is.object(val)) unclass(val) else val)
+        out[[kw_nm]] <- if (is_int) schema_json_schema__to_safe_int(plain_val) else plain_val
     }
     out
 }
@@ -376,7 +402,13 @@ schema_json_schema__export_leaf_std <- function(node, path, ctx) {
         schema_json_schema__check_pure_args(kind, args, allowed, path, extensions)
         js_type <- if (kind == "int") "integer" else "number"
         out <- list(type = if (null_ok) list(js_type, "null") else js_type)
-        return(schema_json_schema__apply_number_args(out, args, is_int = identical(kind, "int")))
+        return(schema_json_schema__apply_number_args(
+            out,
+            args,
+            is_int = identical(kind, "int"),
+            path = path,
+            extensions = extensions
+        ))
     }
 
     if (kind == "count") {
@@ -489,7 +521,13 @@ schema_json_schema__export_leaf_std <- function(node, path, ctx) {
         if (kind == "character") {
             items <- schema_json_schema__apply_string_args(items, args, path, extensions)
         } else if (kind %in% c("numeric", "double", "integerish", "integer")) {
-            items <- schema_json_schema__apply_number_args(items, args, is_int = kind %in% c("integerish", "integer"))
+            items <- schema_json_schema__apply_number_args(
+                items,
+                args,
+                is_int = kind %in% c("integerish", "integer"),
+                path = path,
+                extensions = extensions
+            )
         }
 
         out <- list(type = if (null_ok) list("array", "null") else "array")

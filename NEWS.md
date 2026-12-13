@@ -13,6 +13,14 @@
 1. Improve validation diagnostics for `all`, `any`, `one`, and `not`
    combinators, [#2](https://github.com/hongyuanjia/schemate/pull/2).
 2. Match S7 base classes in checkmate rules.
+3. Validate `int` and `integerish` rules as exact finite real mathematical
+   integers (`is.numeric(x)`) by default (`tol = 0`), supporting >32-bit
+   integers (exact IEEE-754 integers up to `±(2^53 - 1)`) for Draft 2020-12
+   JSON Schema `"integer"` compatibility while honoring explicit positive `tol`
+   values, rejecting complex inputs (including zero-imaginary complex values
+   such as `3+0i`), bit-packed `integer64`, and non-numeric S3 objects (`Date`,
+   `POSIXt`, `difftime`), and preserving full double precision (`digits = I(17)`)
+   in `schema_write()`, [#6](https://github.com/hongyuanjia/schemate/pull/6).
 
 # schemate 0.1.1
 

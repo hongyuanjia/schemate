@@ -54,7 +54,64 @@ schema_utils__checkmate_args <- function(kind) {
     schema_utils__formal_args(schema_utils__checkmate_fun(kind))[-1L]
 }
 
-schema_utils__normalize_checkmate_args <- function(fun, args) {
+# Effective schemate validation defaults that differ from checkmate's formals
+# (shared by argument normalization and runtime validation).
+SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES <- list(
+    int = list(tol = 0),
+    integerish = list(tol = 0)
+)
+
+# Check that `x` does not carry a disallowed numeric-like S3 class (such as
+# bit-packed `integer64` or non-numeric S3 classes like Date/POSIXt/difftime).
+schema_utils__is_allowed_numeric_class <- function(x) {
+    !inherits(x, "integer64") && !(is.object(x) && !is.numeric(x))
+}
+
+# Check that `x` is a single finite real numeric scalar (rejecting `integer64`
+# and non-numeric S3 classes).
+schema_utils__is_finite_number <- function(x) {
+    schema_utils__is_allowed_numeric_class(x) && checkmate::test_number(x, finite = TRUE)
+}
+
+# Element-wise whole-number predicate without 32-bit INT_MAX cap: uses exact
+# `x == trunc(x)` when `tol == 0` (matching JSON Schema mathematical integers
+# up to exact IEEE-754 integers +/-(2^53 - 1)) and `abs(x - round(x)) <= tol`
+# when a positive tolerance is explicitly requested. Unclasses S3 numeric
+# vectors so custom `Ops` methods (such as `units`) cannot error during
+# tolerance comparisons.
+schema_utils__is_whole_number <- function(x, tol = 0) {
+    if (!schema_utils__is_allowed_numeric_class(x)) {
+        return(rep(FALSE, length(x)))
+    }
+    if (is.object(x)) {
+        x <- unclass(x)
+    }
+    if (is.integer(x)) {
+        return(!is.na(x))
+    }
+    if (!is.double(x)) {
+        return(rep(FALSE, length(x)))
+    }
+
+    ok <- is.finite(x)
+    if (!any(ok)) {
+        return(ok)
+    }
+
+    if (tol == 0) {
+        ok[ok] <- x[ok] == trunc(x[ok])
+    } else {
+        ok[ok] <- abs(x[ok] - round(x[ok])) <= tol
+    }
+    ok
+}
+
+# Return schemate default-argument overrides for a check kind (empty list if none).
+schema_utils__check_default_overrides <- function(kind) {
+    schema_utils__coalesce(SCHEMA_UTILS_CHECK_DEFAULT_OVERRIDES[[kind]], list())
+}
+
+schema_utils__normalize_checkmate_args <- function(fun, args, default_overrides = list()) {
     if (!length(args)) {
         return(list())
     }
@@ -70,6 +127,24 @@ schema_utils__normalize_checkmate_args <- function(fun, args) {
 
     out <- list()
     for (name in names(matched)) {
+        # Evaluate schemate default overrides before checkmate's formals so that
+        # e.g. `tol = 0` strips as default while `tol = sqrt(.Machine$double.eps)`
+        # is preserved as a non-default explicit tolerance.
+        if (name %in% names(default_overrides)) {
+            def_val <- default_overrides[[name]]
+            val <- matched[[name]]
+            if (identical(val, def_val)) {
+                next
+            }
+            if (schema_utils__is_allowed_numeric_class(val) && schema_utils__is_allowed_numeric_class(def_val)) {
+                raw_val <- if (is.object(val)) unclass(val) else val
+                if (checkmate::test_number(raw_val) && checkmate::test_number(def_val) && raw_val == def_val) {
+                    next
+                }
+            }
+            out[name] <- list(val)
+            next
+        }
         if (name %in% names(defaults) && !identical(defaults[[name]], quote(expr = ))) {
             def_expr <- defaults[[name]]
             if (identical(matched[[name]], def_expr)) {
@@ -87,7 +162,11 @@ schema_utils__normalize_checkmate_args <- function(fun, args) {
 }
 
 schema_utils__normalize_check_args <- function(kind, args) {
-    schema_utils__normalize_checkmate_args(schema_utils__checkmate_fun(kind), args)
+    schema_utils__normalize_checkmate_args(
+        schema_utils__checkmate_fun(kind),
+        args,
+        default_overrides = schema_utils__check_default_overrides(kind)
+    )
 }
 
 schema_utils__normalize_names_args <- function(args) {

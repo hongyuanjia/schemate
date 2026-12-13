@@ -273,3 +273,41 @@ test_that("schema_validate handles wide exact field schemas", {
         "payload\\$f150"
     )
 })
+
+test_that("schema_validate enforces non-numeric rejection, tol/vector checks, and compacting for int/integerish", {
+    int_doc <- schema_doc(list(check = list(kind = "int")))
+    for (v in list(3 + 0i, as.Date("2025-01-01"), as.difftime(1, units = "hours"), structure(0, class = "integer64"))) {
+        expect_false(schema_validate(int_doc, v, mode = "test"), info = class(v)[[1L]])
+    }
+    expect_match(schema_validate(int_doc, 3221225472.5, mode = "check", name = "size"), "single integerish value")
+    expect_true(schema_validate(schema_doc(list(check = list(kind = "int", na.ok = TRUE))), NA_real_, mode = "test"))
+    expect_error(
+        schema_validate(
+            schema_doc(list(check = list(kind = "list"), fields = list(size = list(check = list(kind = "int", tol = -1))))),
+            list(size = 1L),
+            name = "payload"
+        ),
+        "payload\\$size.*invalid `tol` argument"
+    )
+    expect_error(schema_doc(list(check = list(kind = "int", lower = structure(0, class = "integer64")))), "lower.*integer64")
+
+    # Vector integerish: unique, sorted, element diagnostics, and any.missing
+    vec_flat <- schema_flatten(schema_doc(list(check = list(kind = "integerish", unique = TRUE, sorted = TRUE))))
+    expect_false(schema_validate(vec_flat, c(3221225472, 3221225472), mode = "test"))
+    expect_false(schema_validate(vec_flat, c(3221225472, 2147483648), mode = "test"))
+    expect_match(schema_validate(vec_flat, c(0, 3221225472.5), mode = "check", name = "sizes"), "element 2 is not close to an integer")
+    expect_true(schema_validate(schema_doc(list(check = list(kind = "integerish", any.missing = TRUE))), c(3221225472, NA_real_), mode = "test"))
+
+    # schema_compact() merges implicit/explicit tol = 0 while preserving non-zero, invalid, and NULL tol
+    compacted <- schema_compact(schema_doc(list(
+        check = list(kind = "list"),
+        fields = list(
+            a = list(check = list(kind = "int")),
+            b = list(check = list(kind = "int", tol = 0)),
+            c = list(check = list(kind = "int", tol = 1e-6)),
+            d = list(check = list(kind = "int", tol = as.Date("1970-01-01"))),
+            e = list(check = list(kind = "int", tol = NULL))
+        )
+    )))
+    expect_equal(lapply(compacted@root@exact, function(x) x@keys), list(c("a", "b"), "c", "d", "e"))
+})
