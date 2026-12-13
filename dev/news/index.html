@@ -51,6 +51,7 @@
 <h3 id="improvements-development-version">Improvements<a class="anchor" aria-label="anchor" href="#improvements-development-version"></a></h3>
 <ol style="list-style-type: decimal"><li>Improve validation diagnostics for <code>all</code>, <code>any</code>, <code>one</code>, and <code>not</code> combinators, <a href="https://github.com/hongyuanjia/schemate/pull/2" class="external-link">#2</a>.</li>
 <li>Match S7 base classes in checkmate rules.</li>
+<li>Validate <code>int</code> and <code>integerish</code> rules as exact finite real mathematical integers (<code>is.numeric(x)</code>) by default (<code>tol = 0</code>), supporting &gt;32-bit integers (exact IEEE-754 integers up to <code>±(2^53 - 1)</code>) for Draft 2020-12 JSON Schema <code>"integer"</code> compatibility while honoring explicit positive <code>tol</code> values, rejecting complex inputs (including zero-imaginary complex values such as <code>3+0i</code>), bit-packed <code>integer64</code>, and non-numeric S3 objects (<code>Date</code>, <code>POSIXt</code>, <code>difftime</code>), and preserving full double precision (<code>digits = I(17)</code>) in <code><a href="../reference/schema-json.html">schema_write()</a></code>, <a href="https://github.com/hongyuanjia/schemate/pull/6" class="external-link">#6</a>.</li>
 </ol></div>
 </div>
     <div class="section level2">

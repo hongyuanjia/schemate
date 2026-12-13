@@ -94,7 +94,11 @@ present (<code>TRUE</code>, default) for lossless round-tripping, or ignore
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Unsupported Draft 2020-12 keywords (such as <code>format</code>, <code>if</code>/<code>then</code>/<code>else</code>,
+    <p>JSON Schema <code>"integer"</code> nodes map to <code>int</code> (scalars) and <code>integerish</code>
+(homogeneous atomic arrays under <code>representation = "r"</code>), validating finite
+exact mathematical integers without a 32-bit limit (exact IEEE-754 integers
+up to <code>+/-(2^53 - 1)</code> in R <code>double</code>).</p>
+<p>Unsupported Draft 2020-12 keywords (such as <code>format</code>, <code>if</code>/<code>then</code>/<code>else</code>,
 <code>dependentRequired</code>, <code>unevaluatedProperties</code>, <code>contains</code>, <code>propertyNames</code>,
 <code>multipleOf</code>, <code>exclusiveMinimum</code>, <code>exclusiveMaximum</code>, remote <code>$ref</code>, or
 boolean schemas at node positions) raise an error rather than being silently

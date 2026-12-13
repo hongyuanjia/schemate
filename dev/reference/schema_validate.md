@@ -41,6 +41,21 @@ In `"assert"` mode, invisibly returns `x` or throws an error. In
 returns `TRUE` or `FALSE`. In `"expect"` mode, returns a testthat-style
 expectation object.
 
+## Details
+
+`int` and `integerish` check rules validate finite real mathematical
+integers (`is.numeric(x)`) without R's 32-bit `integer` range cap,
+evaluating the stored IEEE-754 `double` value (`x == trunc(x)` by
+default, i.e. `tol = 0`). Exact consecutive integers are representable
+up to `+/-(2^53 - 1)`; finite doubles beyond that range have zero
+fractional part and are accepted under unbounded rules, though binary64
+no longer distinguishes adjacent integers. Supply a positive `tol`
+explicitly when floating-point tolerance is desired. Non-numeric S3
+objects (such as `Date`, `POSIXt`, `difftime`, `factor`), bit-packed
+`integer64` objects, and complex numbers (including zero-imaginary
+complex values such as `3+0i`) are rejected. Use `kind = "integer"` when
+strict 32-bit R `integer` storage mode is required.
+
 ## Examples
 
 ``` r

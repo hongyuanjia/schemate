@@ -81,9 +81,11 @@ read or write JSON files with <code><a href="../reference/schema-json.html">sche
 <code>schemate</code>’s own DSL as Draft 2020-12 JSON Schema —
 <code>schemate</code> does <strong>not</strong> aim to support arbitrary
 JSON Schema documents or serve as a general-purpose, fully compliant
-JSON Schema validator. All validation still compiles to
-<code>checkmate::check_*()</code> calls through <code>SchemaFlat</code>,
-with zero extra runtime dependencies beyond <code>checkmate</code> and
+JSON Schema validator. Validation compiles through
+<code>SchemaFlat</code> to <code>checkmate::check_*()</code> rules (with
+<code>int</code> and <code>integerish</code> evaluated by
+<code>schemate</code>’s exact &gt;32-bit whole-number validator), with
+zero extra runtime dependencies beyond <code>checkmate</code> and
 <code>S7</code> (plus the suggested package <code>jsonlite</code> when
 reading or writing JSON text/files).</p>
 <div class="section level2">
@@ -485,8 +487,9 @@ wrappers:</p>
 </td>
 <td>
 <code>number</code> (<code>finite = TRUE</code> unless doubly
-bounded) / <code>int</code> (<code>lower</code>,
-<code>upper</code>)</td>
+bounded) / <code>int</code> (<code>lower</code>, <code>upper</code>;
+exact finite whole numbers, including &gt;32-bit values up to IEEE-754
+safe integer <code>±(2^53 - 1)</code>)</td>
 </tr>
 <tr class="even">
 <td>

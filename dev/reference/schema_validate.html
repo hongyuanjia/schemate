@@ -90,6 +90,20 @@ flattened schema.</p>
 returns <code>TRUE</code> or <code>FALSE</code>. In <code>"expect"</code> mode, returns a testthat-style
 expectation object.</p>
     </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p><code>int</code> and <code>integerish</code> check rules validate finite real mathematical integers
+(<code>is.numeric(x)</code>) without R's 32-bit <code>integer</code> range cap, evaluating the
+stored IEEE-754 <code>double</code> value (<code>x == trunc(x)</code> by default, i.e. <code>tol = 0</code>).
+Exact consecutive integers are representable up to <code>+/-(2^53 - 1)</code>; finite
+doubles beyond that range have zero fractional part and are accepted under
+unbounded rules, though binary64 no longer distinguishes adjacent integers.
+Supply a positive <code>tol</code> explicitly when floating-point tolerance is desired.
+Non-numeric S3 objects (such as <code>Date</code>, <code>POSIXt</code>, <code>difftime</code>, <code>factor</code>),
+bit-packed <code>integer64</code> objects, and complex numbers (including
+zero-imaginary complex values such as <code>3+0i</code>) are rejected. Use
+<code>kind = "integer"</code> when strict 32-bit R <code>integer</code> storage mode is required.</p>
+    </div>
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>

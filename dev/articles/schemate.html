@@ -506,9 +506,11 @@ the suggested package <code>jsonlite</code>.</p>
 <p>Diagnostics include a path prefix. A message starting with
 <code>payload$items[[1]]$id</code> means the root object named
 <code>payload</code> failed inside the first item at field
-<code>id</code>. Messages from leaf checks come from checkmate, while
-container messages are produced by <code>schemate</code> when fields,
-names, branches, or references do not match.</p>
+<code>id</code>. Messages from leaf checks come from checkmate (with
+<code>int</code> and <code>integerish</code> using
+<code>schemate</code>’s exact &gt;32-bit whole-number diagnostics),
+while container messages are produced by <code>schemate</code> when
+fields, names, branches, or references do not match.</p>
 </div>
 <div class="section level2">
 <h2 id="data-frame-inputs">Data Frame Inputs<a class="anchor" aria-label="anchor" href="#data-frame-inputs"></a>

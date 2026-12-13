@@ -47,6 +47,11 @@ A `SchemaDoc`.
 
 ## Details
 
+JSON Schema `"integer"` nodes map to `int` (scalars) and `integerish`
+(homogeneous atomic arrays under `representation = "r"`), validating
+finite exact mathematical integers without a 32-bit limit (exact
+IEEE-754 integers up to `+/-(2^53 - 1)` in R `double`).
+
 Unsupported Draft 2020-12 keywords (such as `format`,
 `if`/`then`/`else`, `dependentRequired`, `unevaluatedProperties`,
 `contains`, `propertyNames`, `multipleOf`, `exclusiveMinimum`,

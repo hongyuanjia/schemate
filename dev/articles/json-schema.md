@@ -15,10 +15,12 @@ and
 The primary goal is bidirectional export and re-import of `schemate`’s
 own DSL as Draft 2020-12 JSON Schema — `schemate` does **not** aim to
 support arbitrary JSON Schema documents or serve as a general-purpose,
-fully compliant JSON Schema validator. All validation still compiles to
-`checkmate::check_*()` calls through `SchemaFlat`, with zero extra
-runtime dependencies beyond `checkmate` and `S7` (plus the suggested
-package `jsonlite` when reading or writing JSON text/files).
+fully compliant JSON Schema validator. Validation compiles through
+`SchemaFlat` to `checkmate::check_*()` rules (with `int` and
+`integerish` evaluated by `schemate`’s exact \>32-bit whole-number
+validator), with zero extra runtime dependencies beyond `checkmate` and
+`S7` (plus the suggested package `jsonlite` when reading or writing JSON
+text/files).
 
 ## Reading And Validating JSON Schema
 
@@ -360,7 +362,7 @@ cleanly to `checkmate` without synthetic wrappers:
 | `allOf`, `anyOf`, `oneOf`, `not` | `all`, `any`, `one`, `not` |
 | `description` | node `@desc` |
 | `type: "string"`, `minLength`, `maxLength`, `pattern` | `string` (`min.chars`, `max.chars`, `pattern`) |
-| `type: "number"` / `"integer"`, `minimum`, `maximum` | `number` (`finite = TRUE` unless doubly bounded) / `int` (`lower`, `upper`) |
+| `type: "number"` / `"integer"`, `minimum`, `maximum` | `number` (`finite = TRUE` unless doubly bounded) / `int` (`lower`, `upper`; exact finite whole numbers, including \>32-bit values up to IEEE-754 safe integer `±(2^53 - 1)`) |
 | `type: "boolean"`, `type: "null"`, [`{}`](https://rdrr.io/r/base/Paren.html) | `flag`, `null`, `vector(null.ok = TRUE)` |
 | `type: ["<T>", "null"]` | `null.ok = TRUE` on scalar/atomic leaves, or `any(..., null)` on containers |
 | `enum` (strings / nullable strings / mixed scalars), scalar `const` | `choice` / `true` / `false` / `null` / bounded `int` or `number` / `any` |
